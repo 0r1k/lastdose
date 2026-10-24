@@ -5,12 +5,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/lipgloss"
 
 	"lastdose/internal/achievements"
 	"lastdose/internal/art"
 	"lastdose/internal/store"
-	"lastdose/internal/tz"
 )
 
 // View renders the current screen, with modal overlays taking precedence.
@@ -23,43 +23,45 @@ func (m Model) View() string {
 			return m.place(m.viewPopup(h, idx))
 		}
 	}
-
-	var body string
 	switch m.screen {
 	case scrSync:
-		body = m.viewSync()
-	case scrTZ:
-		body = m.viewTZ()
-	case scrTZInput:
-		body = m.viewTZInput()
-	case scrHabit:
-		body = m.viewHabit()
-	case scrConfirmStart, scrConfirmRelapse:
-		body = m.viewConfirm()
-	case scrDash:
-		body = m.viewDash()
-	case scrGallery:
-		body = m.viewGallery()
-	}
-
-	parts := []string{m.viewHeader()}
-	if m.synced {
-		if st := m.opt.Clock.Status(); st.Offset.Abs() >= time.Minute {
-			parts = append(parts, sDim.Render(fmt.Sprintf(
-				"System clock is off by %s. Ignored: LastDose runs on network time.", short(st.Offset.Abs()))))
+		keys := []key.Binding{bind("q", "quit")}
+		if !m.syncing {
+			keys = append([]key.Binding{bind("r", "retry now")}, keys...)
 		}
+		return m.page(m.viewSync(), keys...)
+	case scrTZ:
+		return m.page(m.viewTZ())
+	case scrTZInput:
+		return m.page(m.viewTZInput(), bind("enter", "save"), bind("esc", "back"))
+	case scrHabit:
+		keys := []key.Binding{bind("←/→", "choose"), bind("enter", "select")}
+		if len(m.tracked()) > 0 {
+			keys = append(keys, bind("esc", "back"))
+		}
+		return m.page(m.viewHabit(), append(keys, bind("t", "time zone"), bind("q", "quit"))...)
+	case scrConfirmStart, scrConfirmRelapse:
+		return m.page(m.viewConfirm(), bind("←/→", "choose"), bind("enter", "confirm"), bind("y/n", "yes/no"), bind("esc", "cancel"))
+	case scrDash:
+		if _, ok := m.habit(m.active); !ok {
+			return m.page(m.viewIdleTab(), bind("tab", "habit"), bind("enter", "start"), bind("t", "time zone"), bind("q", "quit"))
+		}
+		return m.page(m.viewDash(), bind("tab", "habit"), bind("a", "badges"), bind("t", "time zone"), bind("r", "relapsed"), bind("q", "quit"))
+	case scrGallery:
+		return m.page(m.viewGallery(), bind("←↑↓→", "browse"), bind("esc", "back"), bind("q", "quit"))
 	}
-	if m.offline {
-		parts = append(parts, sBad.Render("! Time servers unreachable, counting on the internal clock until they are back."))
-	}
-	if m.warn != "" {
-		parts = append(parts, sBad.Render("! "+m.warn))
-	}
-	if m.saveErr != "" {
-		parts = append(parts, sBad.Render("! Could not save: "+m.saveErr))
-	}
+	return ""
+}
+
+// page frames a screen: header, status lines, body and the key help.
+func (m Model) page(body string, keys ...key.Binding) string {
+	parts := []string{m.viewHeader()}
+	parts = append(parts, m.statusLines()...)
 	parts = append(parts, "", body)
-	return lipgloss.NewStyle().Padding(1, 2).Render(lipgloss.JoinVertical(lipgloss.Left, parts...))
+	if len(keys) > 0 {
+		parts = append(parts, "", m.help.ShortHelpView(keys))
+	}
+	return lipgloss.NewStyle().Padding(1, 2, 0, 2).Render(lipgloss.JoinVertical(lipgloss.Left, parts...))
 }
 
 func (m Model) place(s string) string {
@@ -67,172 +69,195 @@ func (m Model) place(s string) string {
 }
 
 func (m Model) viewHeader() string {
-	left := sTitle.Render("LAST DOSE") + sDim.Render("  :: freedom counter")
-	right := ""
+	dot, status := sGood.Render("● "), "network time"
+	switch {
+	case !m.synced:
+		dot, status = sWarn.Render("● "), "syncing time"
+	case m.offline:
+		dot, status = sBad.Render("● "), "offline"
+	}
+	zone, loc := m.tzName, m.loc
+	if zone == "" {
+		zone, loc = "UTC", time.UTC
+	}
+	sep := sMuted.Render("  ·  ")
+	logo, subtitle := sLogo.Render("LAST DOSE"), sMuted.Render("  freedom counter")
+
+	// From the richest header to the most compact one that fits the width.
+	type variant struct{ left, right string }
+	variants := []variant{{logo + subtitle, dot + sMuted.Render(status)}}
 	if m.synced {
-		zone := m.tzName
-		if zone == "" {
-			zone = "UTC"
+		full := sText.Render(m.now.In(loc).Format("Mon Jan 02  15:04:05"))
+		clock := sText.Render(m.now.In(loc).Format("15:04:05"))
+		variants = []variant{
+			{logo + subtitle, dot + sMuted.Render(status) + sep + sMuted.Render(zone) + sep + full},
+			{logo, dot + sMuted.Render(status) + sep + sMuted.Render(zone) + sep + full},
+			{logo, dot + sMuted.Render(zone) + sep + clock},
+			{logo, dot + clock},
 		}
-		loc := m.loc
-		if m.tzName == "" {
-			loc = time.UTC
+	}
+	v := variants[len(variants)-1]
+	for _, c := range variants {
+		if lipgloss.Width(c.left)+lipgloss.Width(c.right)+2 <= m.w-4 {
+			v = c
+			break
 		}
-		right = sDim.Render(zone+"  ") + sText.Render(m.now.In(loc).Format(dateTimeLayout))
 	}
-	gap := m.w - 4 - lipgloss.Width(left) - lipgloss.Width(right)
-	if gap < 2 {
-		gap = 2
-	}
-	return left + strings.Repeat(" ", gap) + right
+	gap := max(m.w-4-lipgloss.Width(v.left)-lipgloss.Width(v.right), 2)
+	return v.left + strings.Repeat(" ", gap) + v.right
 }
 
-func help(keys ...string) string {
-	return strings.Join(keys, "   ")
+func (m Model) statusLines() []string {
+	var out []string
+	if m.synced {
+		if st := m.opt.Clock.Status(); st.Offset.Abs() >= time.Minute {
+			out = append(out, sMuted.Render(fmt.Sprintf(
+				"System clock is off by %s. Ignored: LastDose runs on network time.", short(st.Offset.Abs()))))
+		}
+	}
+	if m.offline {
+		out = append(out, sWarn.Render("Time servers unreachable. Counting on the internal clock until they are back."))
+	}
+	if m.warn != "" {
+		out = append(out, sBad.Render("! "+m.warn))
+	}
+	if m.saveErr != "" {
+		out = append(out, sBad.Render("! Could not save: "+m.saveErr))
+	}
+	return out
 }
 
-func (m Model) owl(hat int) string {
-	return sOwl.Render(strings.Join(art.Owl(m.frame, hat), "\n"))
+// besideOwl puts Ray to the right of content when the window is wide enough.
+func (m Model) besideOwl(content string, s art.Sprite) string {
+	owl := m.owl(s)
+	if lipgloss.Width(content)+4+lipgloss.Width(owl) > m.w-4 {
+		return content
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Center, content, "    ", owl)
+}
+
+// owl renders Ray with the name underneath.
+func (m Model) owl(s art.Sprite) string {
+	return lipgloss.JoinVertical(lipgloss.Center, sprite(s, art.OwlPalette), sOwl.Render(art.Name))
+}
+
+func star(idx, frame int, got bool) string {
+	if !got {
+		return sMuted.Render("☆")
+	}
+	return lipgloss.NewStyle().Bold(true).Foreground(tierColor(idx, frame)).Render("★")
 }
 
 // ---------- network sync ----------
 
 func (m Model) viewSync() string {
-	var b strings.Builder
-	spinner := string(`|/-\`[m.frame/2%4])
+	var text []string
 	if m.syncing {
-		b.WriteString(sAccent.Render(spinner+" "+art.Name+" is checking the time with network servers...") + "\n\n")
+		text = append(text,
+			m.spin.View()+" "+sTitle.Render(art.Name+" is checking the time…"),
+			"",
+			sMuted.Render("Talking to network time servers."),
+		)
 	} else {
-		b.WriteString(sBad.Render(art.Name+" could not reach any time server.") + "\n")
-		b.WriteString(sDim.Render("Check your internet connection.") + "\n\n")
-		wait := time.Until(m.retryAt).Round(time.Second)
-		b.WriteString(sText.Render(fmt.Sprintf("Retrying in %s.", max(wait, 0))) + "\n\n")
+		wait := max(time.Until(m.retryAt).Round(time.Second), 0)
+		text = append(text,
+			sBad.Render("✗ "+art.Name+" could not reach any time server."),
+			"",
+			sText.Render("Check your internet connection."),
+			sMuted.Render(fmt.Sprintf("Retrying in %s.", wait)),
+		)
 	}
-	b.WriteString(sDim.Render("LastDose never trusts the computer clock: time comes from\nNTP servers, so changing the system date cannot fake progress.\nAn internet connection is required to start.") + "\n\n")
-	keys := []string{}
-	if !m.syncing {
-		keys = append(keys, key("r", "retry now"))
-	}
-	b.WriteString(help(append(keys, key("q", "quit"))...))
-	return lipgloss.JoinHorizontal(lipgloss.Top, b.String(), "    ", m.owl(-1))
+	text = append(text, "", sMuted.Render("LastDose never trusts the computer clock:\ntime comes from NTP servers, so changing\nthe system date cannot fake progress."))
+	card := sCard.Padding(1, 3).Render(lipgloss.JoinVertical(lipgloss.Left, text...))
+	return lipgloss.JoinHorizontal(lipgloss.Center, m.owl(art.Owl(m.frame)), "   ", card)
 }
 
 // ---------- time zone ----------
 
 func (m Model) viewTZ() string {
-	var b strings.Builder
-	b.WriteString(sAccent.Render("Choose your time zone") + "\n")
-	b.WriteString(sDim.Render("Time is counted in absolute network time; the zone only affects how dates are shown.") + "\n\n")
-	for i, o := range m.tzOptions {
-		cursor, st := "  ", sText
-		if i == m.tzCursor {
-			cursor, st = sSel.Render("> "), sSel
-		}
-		if o.zone == manualTZ {
-			b.WriteString(cursor + st.Render("Enter manually...") + "\n")
-			continue
-		}
-		loc, err := tz.Load(o.zone)
-		label := st.Render(fmt.Sprintf("%-38s", zoneLabel(o.zone, loc, m.now)))
-		if err == nil {
-			label += sDim.Render("  " + m.now.In(loc).Format("15:04"))
-		}
-		if o.tag != "" {
-			label += sDim.Render("  " + o.tag)
-		}
-		if i == 0 {
-			label += sGood.Render("  [default]")
-		}
-		if o.zone == m.tzName {
-			label += sAccent.Render("  *current")
-		}
-		b.WriteString(cursor + label + "\n")
-	}
-	b.WriteString("\n")
-	if m.netTZ == "" {
-		b.WriteString(sDim.Render("Online detection failed, the system zone is the default.") + "\n")
-	}
+	parts := []string{sMuted.Render("Time is counted in network time; the zone only changes how dates are shown. Press / to search.")}
 	if m.tzErr != "" {
-		b.WriteString(sBad.Render(m.tzErr) + "\n")
+		parts = append(parts, sBad.Render(m.tzErr))
 	}
-	keys := []string{key("j/k", "move"), key("enter", "select")}
-	if m.back != scrTZ {
-		keys = append(keys, key("esc", "back"))
-	}
-	b.WriteString(help(append(keys, key("q", "quit"))...))
-	return b.String()
+	return lipgloss.JoinVertical(lipgloss.Left, append(parts, "", m.tzList.View())...)
 }
 
 func (m Model) viewTZInput() string {
-	var b strings.Builder
-	b.WriteString(sAccent.Render("Enter an IANA time zone") + "\n")
-	b.WriteString(sDim.Render("For example: Europe/Berlin, Asia/Tokyo, America/New_York. Empty = "+m.tzInput.Placeholder) + "\n\n")
-	b.WriteString("  " + m.tzInput.View() + "\n\n")
-	if m.tzErr != "" {
-		b.WriteString(sBad.Render(m.tzErr) + "\n\n")
+	parts := []string{
+		sTitle.Render("Enter an IANA time zone"),
+		sMuted.Render("For example Europe/Berlin, Asia/Tokyo, America/New_York. Empty = " + m.tzDefault),
+		"",
+		m.tzInput.View(),
 	}
-	b.WriteString(help(key("enter", "save"), key("esc", "back")))
-	return b.String()
+	if m.tzErr != "" {
+		parts = append(parts, "", sBad.Render(m.tzErr))
+	}
+	return sCard.Padding(1, 3).Render(lipgloss.JoinVertical(lipgloss.Left, parts...))
 }
 
 // ---------- habit choice & confirmations ----------
 
 func (m Model) viewHabit() string {
-	var b strings.Builder
-	b.WriteString(sAccent.Render("Which habit are you quitting?") + "\n\n")
+	var cards []string
 	for i, h := range store.Habits {
-		cursor, st := "  ", sText
-		if i == m.habitCursor {
-			cursor, st = sSel.Render("> "), sSel
-		}
-		status := sDim.Render("not tracked")
+		status := sMuted.Render("not tracked yet")
 		if hs, ok := m.habit(h); ok {
 			status = sGood.Render("clean for " + compact(hs.Elapsed(m.now)))
 		}
-		b.WriteString(cursor + st.Render(fmt.Sprintf("%-10s", habitTitle(h))) + "  " + status + "\n")
+		style := sCard.Width(26).Padding(1, 2)
+		title := sText.Bold(true).Render(habitTitle(h))
+		if i == m.habitCursor {
+			style = style.BorderForeground(colPrimary)
+			title = lipgloss.NewStyle().Bold(true).Foreground(colPrimary).Render("› " + habitTitle(h))
+		}
+		cards = append(cards, style.Render(title+"\n\n"+status))
 	}
-	b.WriteString("\n")
-	keys := []string{key("j/k", "move"), key("enter", "select")}
-	if len(m.tracked()) > 0 {
-		keys = append(keys, key("esc", "back"))
-	}
-	b.WriteString(help(append(keys, key("t", "time zone"), key("q", "quit"))...))
-	out := lipgloss.JoinHorizontal(lipgloss.Top, b.String(), "    ", m.owl(-1))
+	left := []string{}
 	if m.flash != "" {
-		out = lipgloss.JoinVertical(lipgloss.Left, sBad.Render(m.flash), "", out)
+		left = append(left, sBad.Render(m.flash), "")
 	}
-	return out
+	left = append(left,
+		sTitle.Render("Which habit are you quitting?"),
+		"",
+		lipgloss.JoinHorizontal(lipgloss.Top, cards[0], "  ", cards[1]),
+	)
+	return m.besideOwl(lipgloss.JoinVertical(lipgloss.Left, left...), art.Owl(m.frame))
 }
 
-func (m Model) buttons(yes, no string) string {
-	y, n := sButton, sBtnOn
+func (m Model) buttons(yes, no string, danger bool) string {
+	y, n := sButton, sButtonOn
 	if m.yes {
-		y, n = sBtnOn, sButton
+		y, n = sButtonOn, sButton
+		if danger {
+			y = sDanger
+		}
 	}
 	return y.Render(yes) + "  " + n.Render(no)
 }
 
 func (m Model) viewConfirm() string {
 	var title, text, yes, no string
+	border := colAccent
+	owl := art.Owl(m.frame)
 	switch m.screen {
 	case scrConfirmStart:
 		title = "Start the counter: " + habitTitle(m.pending)
-		text = fmt.Sprintf("The timer starts this very second:\n%s  (%s)\n\nClosing the app does not stop it: time is always\ncounted from this starting moment.",
-			sAccent.Render(m.now.In(m.loc).Format(dateTimeLayout)), m.tzName)
+		text = fmt.Sprintf("The timer starts this very second:\n%s  %s\n\nClosing the app never stops it: time is\nalways counted from this moment.",
+			sAccent.Render(m.now.In(m.loc).Format(dateTimeLayout)), sMuted.Render(m.tzName))
 		yes, no = "Start", "Cancel"
 	case scrConfirmRelapse:
 		hs, _ := m.habit(m.active)
 		unlocked := achievements.Unlocked(hs.Elapsed(m.now))
 		title = "Relapsed? " + habitTitle(m.active)
-		text = fmt.Sprintf("This wipes everything for this habit:\n  - the counter (%s) goes back to zero\n  - every badge is taken away (%d/%d earned)\n\nNothing is kept. You will have to start the counter again.",
+		text = fmt.Sprintf("This wipes everything for this habit:\n\n  • the counter (%s) goes back to zero\n  • every badge is taken away (%d/%d earned)\n\nNothing is kept. You will have to start again.",
 			sAccent.Render(compact(hs.Elapsed(m.now))), unlocked, len(achievements.All))
 		yes, no = "Yes, I relapsed", "No, go back"
+		border = colBad
+		owl = art.Sleeping()
 	}
-	panel := sPanel.Render(lipgloss.JoinVertical(lipgloss.Left,
-		sAccent.Render(title), "", sText.Render(text), "", m.buttons(yes, no)))
-	hint := help(key("<-/->", "choose"), key("enter", "ok"), key("y/n", "yes/no"), key("esc", "cancel"))
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		lipgloss.JoinVertical(lipgloss.Left, panel, "", hint), "    ", m.owl(-1))
+	card := sCard.BorderForeground(border).Padding(1, 3).Render(lipgloss.JoinVertical(lipgloss.Left,
+		sTitle.Render(title), "", sText.Render(text), "", m.buttons(yes, no, m.screen == scrConfirmRelapse)))
+	return m.besideOwl(card, owl)
 }
 
 // ---------- dashboard ----------
@@ -240,121 +265,156 @@ func (m Model) viewConfirm() string {
 func (m Model) viewTabs() string {
 	var tabs []string
 	for _, h := range store.Habits {
-		title := habitTitle(h)
-		if _, ok := m.habit(h); !ok {
-			title += " (off)"
+		dot := " ○"
+		if _, ok := m.habit(h); ok {
+			dot = " ●"
 		}
 		st := sTabOff
 		if h == m.active {
 			st = sTabOn
 		}
-		tabs = append(tabs, st.Render(title))
+		tabs = append(tabs, st.Render(habitTitle(h)+dot))
 	}
-	return strings.Join(tabs, " ") + sDim.Render("   <- tab ->")
+	return strings.Join(tabs, " ")
+}
+
+// timerBlocks draws days, hours, minutes and seconds as big digits.
+func (m Model) timerBlocks(d time.Duration, scale int) string {
+	days, h, mi, s := split(d)
+	dayLabel := "days"
+	if days == 1 {
+		dayLabel = "day"
+	}
+	parts := []struct {
+		v     int64
+		label string
+	}{{days, dayLabel}, {h, "hours"}, {mi, "minutes"}, {s, "seconds"}}
+	var blocks []string
+	for i, p := range parts {
+		num := fmt.Sprintf("%02d", p.v)
+		if i == 0 {
+			num = fmt.Sprint(p.v)
+		}
+		digits := sDigits.Render(strings.Join(art.BigDigits(num, scale), "\n"))
+		if i > 0 {
+			blocks = append(blocks, strings.Repeat(" ", 1+scale))
+		}
+		blocks = append(blocks, lipgloss.JoinVertical(lipgloss.Center, digits, sMuted.Render(p.label)))
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
+}
+
+func (m Model) viewDash() string {
+	hs, _ := m.habit(m.active)
+	elapsed := hs.Elapsed(m.now)
+	unlocked := achievements.Unlocked(elapsed)
+
+	scale := 1
+	if m.w >= 104 {
+		scale = 2
+	}
+	// Short terminals drop the spacer lines so everything fits in 24 rows.
+	gap := []string{""}
+	if m.h < 28 {
+		gap = nil
+	}
+	timerBody := []string{sLabel.Render(strings.ToUpper(habitFree(m.active)))}
+	timerBody = append(timerBody, gap...)
+	timerBody = append(timerBody, m.timerBlocks(elapsed, scale))
+	timerBody = append(timerBody, gap...)
+	timerBody = append(timerBody, sMuted.Render("since "+hs.StartedAt.In(m.loc).Format(dateHMLayout)))
+	timerContent := lipgloss.JoinVertical(lipgloss.Left, timerBody...)
+
+	// The left column takes the room the owl leaves, within limits.
+	const owlCardW = 26
+	avail := m.w - 4
+	showOwl := avail-owlCardW-1 >= 44
+	if showOwl {
+		avail -= owlCardW + 1
+	}
+	width := max(lipgloss.Width(timerContent)+6, min(avail, 72))
+	timer := sCard.Width(width - 2).Render(timerContent)
+	inner := width - 6 // border and padding
+
+	var next string
+	if a, ok := achievements.Next(elapsed); ok {
+		p := achievements.Progress(elapsed)
+		bar := m.bar
+		bar.Width = inner - 5
+		at := hs.StartedAt.Add(a.Threshold).In(m.loc).Format("Jan 02 15:04")
+		next = lipgloss.JoinVertical(lipgloss.Left,
+			sLabel.Render("NEXT BADGE  ")+star(a.Index, m.frame, true)+" "+sTitle.Render(a.Name)+sMuted.Render(" · "+milestone(a.Threshold)),
+			bar.ViewAs(p)+sText.Render(fmt.Sprintf(" %3.0f%%", p*100)),
+			sText.Render(compact(a.Threshold-elapsed))+sMuted.Render(" to go · unlocks "+at),
+		)
+	} else {
+		next = sAccent.Render("Every badge collected. You walked the whole road.")
+	}
+	left := lipgloss.JoinVertical(lipgloss.Left, timer, sCard.Width(width-2).Render(next))
+
+	var stars []string
+	for i := range achievements.All {
+		stars = append(stars, star(i, m.frame, i < unlocked))
+	}
+	badges := sLabel.Render("BADGES ") + sText.Render(fmt.Sprintf("%d/%d  ", unlocked, len(achievements.All))) + strings.Join(stars, " ")
+
+	row := left
+	if showOwl {
+		owl := sCard.Width(owlCardW - 2).Height(lipgloss.Height(left) - 2).
+			Align(lipgloss.Center).AlignVertical(lipgloss.Center).Render(m.owl(art.Owl(m.frame)))
+		row = lipgloss.JoinHorizontal(lipgloss.Top, left, " ", owl)
+	}
+
+	parts := []string{m.viewTabs(), "", row, "", badges}
+	if m.notice != "" {
+		parts = append(parts, sMuted.Render(m.notice))
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, parts...)
 }
 
 // viewIdleTab is the dashboard of a habit that is not tracked yet.
 func (m Model) viewIdleTab() string {
-	text := lipgloss.JoinVertical(lipgloss.Left,
-		sAccent.Render("Not tracking "+strings.ToLower(habitTitle(m.active))+" yet."),
+	card := sCard.Padding(1, 3).Render(lipgloss.JoinVertical(lipgloss.Left,
+		sTitle.Render("Not tracking "+strings.ToLower(habitTitle(m.active))+" yet"),
 		"",
-		sText.Render("Press enter to start the counter right now."),
-		sDim.Render("Time is taken from the network, not from this computer."),
+		sText.Render("Start the counter whenever you are ready."),
+		sMuted.Render("Time comes from the network, not from this computer."),
 		"",
-		sOwl.Render(art.Name+" is waiting on the branch."),
-	)
+		sButtonOn.Render("Start counter  ⏎"),
+	))
+	owl := lipgloss.JoinVertical(lipgloss.Center, m.owl(art.Sleeping()), sMuted.Render("waiting on the branch"))
 	return lipgloss.JoinVertical(lipgloss.Left,
-		m.viewTabs(),
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Top, text, "    ", m.owl(-1)),
-		"",
-		help(key("tab", "habit"), key("enter", "start"), key("t", "time zone"), key("q", "quit")),
+		m.viewTabs(), "",
+		lipgloss.JoinHorizontal(lipgloss.Center, card, "    ", owl),
 	)
-}
-
-func (m Model) progressBar(p float64, width int) string {
-	if p > 1 {
-		p = 1
-	}
-	filled := int(p * float64(width))
-	bar := strings.Repeat("#", filled)
-	rest := width - filled
-	if rest > 0 {
-		bar += string(`|/-\`[m.frame/2%4])
-		rest--
-	}
-	return sDim.Render("[") + sGood.Render(bar) + sDim.Render(strings.Repeat(".", rest)+"]") +
-		sText.Render(fmt.Sprintf(" %5.1f%%", p*100))
-}
-
-func (m Model) viewDash() string {
-	hs, ok := m.habit(m.active)
-	if !ok {
-		return m.viewIdleTab()
-	}
-	elapsed := hs.Elapsed(m.now)
-	unlocked := achievements.Unlocked(elapsed)
-
-	var b strings.Builder
-	b.WriteString(sDim.Render(habitFree(m.active)) + "\n")
-	b.WriteString(sBig.Render(strings.Join(art.BigText(clock(elapsed)), "\n")) + "\n")
-	b.WriteString(sText.Render(words(elapsed)) + "\n\n")
-	b.WriteString(sDim.Render("Started:  ") + sText.Render(hs.StartedAt.In(m.loc).Format(dateTimeLayout)) + "\n\n")
-
-	if next, ok := achievements.Next(elapsed); ok {
-		b.WriteString(sDim.Render("Next badge: ") + sAccent.Render(next.Name) +
-			sDim.Render("  ("+milestone(next.Threshold)+")") + "\n")
-		b.WriteString(m.progressBar(achievements.Progress(elapsed), 34) + "\n")
-		at := hs.StartedAt.Add(next.Threshold)
-		b.WriteString(sText.Render(compact(next.Threshold-elapsed)) +
-			sDim.Render(" to go, unlocks "+at.In(m.loc).Format(dateHMLayout)) + "\n\n")
-	} else {
-		b.WriteString(sAccent.Render("Every badge collected. You walked the whole road.") + "\n\n\n\n")
-	}
-
-	var row strings.Builder
-	for i := range achievements.All {
-		if i < unlocked {
-			row.WriteString(lipgloss.NewStyle().Bold(true).Foreground(tierColor(i, m.frame)).Render("[*]"))
-		} else {
-			row.WriteString(sDim.Render("[ ]"))
-		}
-	}
-	b.WriteString(sDim.Render(fmt.Sprintf("Badges %2d/%d  ", unlocked, len(achievements.All))) + row.String())
-
-	right := lipgloss.JoinVertical(lipgloss.Center,
-		m.owl(unlocked-1),
-		sOwl.Bold(true).Render(art.Name),
-	)
-
-	parts := []string{m.viewTabs(), ""}
-	if m.notice != "" {
-		parts = append(parts, sGood.Render(m.notice), "")
-	}
-	parts = append(parts,
-		lipgloss.JoinHorizontal(lipgloss.Top, b.String(), "    ", right),
-		"",
-		help(key("tab", "habit"), key("a", "badges"), key("t", "time zone"),
-			key("r", "relapsed"), key("q", "quit")),
-	)
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
 }
 
 // ---------- gallery ----------
 
-func (m Model) badge(a achievements.Achievement, unlocked, party bool) string {
-	var lines []string
-	if unlocked {
-		fig := art.Owl(m.frame, a.Index)
-		if party {
-			fig = art.Party(m.frame, a.Index)
-		}
-		lines = art.Badge(fig, a.Name, milestoneUpper(a.Threshold), a.Motto, m.frame, true, badgeStyles(a.Index, m.frame, true))
-	} else {
-		lines = art.Badge(art.Sleeping(m.frame), a.Name, "LOCKED  -  "+milestoneUpper(a.Threshold),
-			art.Name+" is still asleep. Keep going.", 0, false, badgeStyles(a.Index, m.frame, false))
+const galleryCardW = 26
+
+// galleryCols is the number of card columns, or 1 in compact list mode.
+func (m Model) galleryCols() int {
+	if m.galleryCompact() {
+		return 1
 	}
-	return strings.Join(lines, "\n")
+	return m.cardCols()
+}
+
+func (m Model) cardCols() int { return min(max((m.w-4)/(galleryCardW+1), 1), 4) }
+
+// galleryCompact reports whether the card grid would not fit vertically.
+func (m Model) galleryCompact() bool {
+	n := len(achievements.All)
+	rows := (n + m.cardCols() - 1) / m.cardCols()
+	return rows*4+12 > m.h
+}
+
+func shortMilestone(d time.Duration) string {
+	if h := int64(d / time.Hour); h < 72 {
+		return fmt.Sprintf("%dh", h)
+	}
+	return fmt.Sprintf("%dd", int64(d/time.Hour)/24)
 }
 
 func (m Model) viewGallery() string {
@@ -362,46 +422,80 @@ func (m Model) viewGallery() string {
 	elapsed := hs.Elapsed(m.now)
 	unlocked := achievements.Unlocked(elapsed)
 
-	wide := m.w >= 116
-	var b strings.Builder
-	b.WriteString(sAccent.Render("Badges: "+habitTitle(m.active)) + sDim.Render(fmt.Sprintf("  %d/%d", unlocked, len(achievements.All))) + "\n\n")
+	if m.galleryCompact() {
+		return m.viewGalleryList(hs, elapsed, unlocked)
+	}
+	var cards []string
 	for _, a := range achievements.All {
 		got := a.Index < unlocked
-		cursor := "  "
-		if a.Index == m.galleryCursor {
-			cursor = sSel.Render("> ")
-		}
-		mark, st := sDim.Render("[ ]"), sDim
+		name := sMuted.Render(a.Name)
+		status := sMuted.Render("in " + short(a.Threshold-elapsed))
+		border := colSubtle
 		if got {
-			mark = lipgloss.NewStyle().Bold(true).Foreground(tierColor(a.Index, m.frame)).Render("[*]")
-			st = sText
+			name = sText.Bold(true).Render(a.Name)
+			status = sGood.Render("✓ " + hs.StartedAt.Add(a.Threshold).In(m.loc).Format("Jan 02 2006"))
+			border = tierColor(a.Index, m.frame)
 		}
+		style := sCard.Padding(0, 1).Width(galleryCardW - 2).BorderForeground(border)
 		if a.Index == m.galleryCursor {
-			st = sSel
+			style = style.Border(lipgloss.ThickBorder()).BorderForeground(colPrimary)
 		}
-		row := cursor + mark + " " + st.Render(fmt.Sprintf("%-20s", a.Name))
-		if wide {
-			row += " " + sDim.Render(fmt.Sprintf("%-20s", milestone(a.Threshold))) + " " + m.badgeStatus(hs, a, elapsed)
-		}
-		b.WriteString(row + "\n")
+		cards = append(cards, style.Render(
+			star(a.Index, m.frame, got)+" "+name+"\n"+sMuted.Render(shortMilestone(a.Threshold)+" · ")+status))
 	}
-	if !wide {
-		// Narrow terminals only fit the list next to the badge, so the
-		// selected milestone's details go under the list.
-		a := achievements.All[m.galleryCursor]
-		b.WriteString("\n" + sDim.Render(milestone(a.Threshold)) + "\n" + m.badgeStatus(hs, a, elapsed) + "\n")
+	cols := m.galleryCols()
+	var rows []string
+	for i := 0; i < len(cards); i += cols {
+		rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, cards[i:min(i+cols, len(cards))]...))
 	}
-	b.WriteString("\n" + help(key("j/k", "browse"), key("esc", "back")))
 
 	a := achievements.All[m.galleryCursor]
-	return lipgloss.JoinHorizontal(lipgloss.Top, b.String(), "  ", m.badge(a, a.Index < unlocked, false))
+	got := a.Index < unlocked
+	detail := star(a.Index, m.frame, got) + " " + sTitle.Render(a.Name) +
+		sMuted.Render(" · "+milestone(a.Threshold)) + "\n" + sItalic.Render("“"+a.Motto+"”")
+	if m.h >= 34 {
+		pal := art.LockedMedalPalette
+		if got {
+			pal = medalPalette(a.Index, m.frame)
+		}
+		detail = lipgloss.JoinHorizontal(lipgloss.Center, sprite(art.Medal, pal), "   ", detail)
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left,
+		sTitle.Render("Badges · "+habitTitle(m.active))+sMuted.Render(fmt.Sprintf("  %d of %d earned", unlocked, len(achievements.All))),
+		"",
+		lipgloss.JoinVertical(lipgloss.Left, rows...),
+		"",
+		detail,
+	)
 }
 
-func (m Model) badgeStatus(hs store.HabitState, a achievements.Achievement, elapsed time.Duration) string {
-	if elapsed >= a.Threshold {
-		return sGood.Render(hs.StartedAt.Add(a.Threshold).In(m.loc).Format(dateLayout))
+// viewGalleryList is the gallery for small terminals: one line per badge.
+func (m Model) viewGalleryList(hs store.HabitState, elapsed time.Duration, unlocked int) string {
+	var lines []string
+	for _, a := range achievements.All {
+		got := a.Index < unlocked
+		name := sMuted.Render(fmt.Sprintf("%-19s", a.Name))
+		status := sMuted.Render("in " + short(a.Threshold-elapsed))
+		if got {
+			name = sText.Render(fmt.Sprintf("%-19s", a.Name))
+			status = sGood.Render("✓ " + hs.StartedAt.Add(a.Threshold).In(m.loc).Format("Jan 02 2006"))
+		}
+		cursor := "  "
+		if a.Index == m.galleryCursor {
+			cursor = lipgloss.NewStyle().Foreground(colPrimary).Bold(true).Render("› ")
+			name = lipgloss.NewStyle().Foreground(colPrimary).Bold(true).Render(fmt.Sprintf("%-19s", a.Name))
+		}
+		lines = append(lines, cursor+star(a.Index, m.frame, got)+" "+name+sMuted.Render(fmt.Sprintf("%-6s", shortMilestone(a.Threshold)))+status)
 	}
-	return sDim.Render("in " + short(a.Threshold-elapsed))
+	a := achievements.All[m.galleryCursor]
+	return lipgloss.JoinVertical(lipgloss.Left,
+		sTitle.Render("Badges · "+habitTitle(m.active))+sMuted.Render(fmt.Sprintf("  %d of %d earned", unlocked, len(achievements.All))),
+		"",
+		lipgloss.JoinVertical(lipgloss.Left, lines...),
+		"",
+		sItalic.Render("“"+a.Motto+"”"),
+	)
 }
 
 // ---------- overlays ----------
@@ -409,23 +503,31 @@ func (m Model) badgeStatus(hs store.HabitState, a achievements.Achievement, elap
 func (m Model) viewPopup(h store.Habit, idx int) string {
 	a := achievements.All[idx]
 	hs, _ := m.habit(h)
-	bannerStyle := sAccent
+	c := tierColor(idx, m.frame)
+	banner := lipgloss.NewStyle().Bold(true).Foreground(colAccent)
 	if m.frame/3%2 == 1 {
-		bannerStyle = sBig
+		banner = banner.Foreground(colPrimary)
 	}
-	when := hs.StartedAt.Add(a.Threshold).In(m.loc).Format(dateHMLayout)
-	keys := []string{key("enter", "accept")}
+	keys := []key.Binding{bind("enter", "accept")}
 	if rest := m.pendingCount() - 1; rest > 0 {
-		keys = append(keys, key("s", fmt.Sprintf("accept all (%d more)", rest)))
+		keys = append(keys, bind("s", fmt.Sprintf("accept all (%d more)", rest)))
 	}
-	return lipgloss.JoinVertical(lipgloss.Center,
-		bannerStyle.Render("*** ACHIEVEMENT UNLOCKED ***"),
-		sDim.Render(habitTitle(h)+"  ·  "+milestone(a.Threshold)+"  ·  "+when),
+	pictures := lipgloss.JoinHorizontal(lipgloss.Center,
+		sprite(art.Medal, medalPalette(idx, m.frame)), "     ", sprite(art.Party(m.frame), art.OwlPalette))
+	when := hs.StartedAt.Add(a.Threshold).In(m.loc).Format(dateHMLayout)
+	content := lipgloss.JoinVertical(lipgloss.Center,
+		banner.Render("✦  ACHIEVEMENT UNLOCKED  ✦"),
 		"",
-		m.badge(a, true, true),
+		pictures,
 		"",
-		help(keys...),
+		lipgloss.NewStyle().Bold(true).Foreground(c).Render(a.Name),
+		sMuted.Render(milestone(a.Threshold)+" · "+habitTitle(h)+" · "+when),
+		"",
+		sItalic.Render("“"+a.Motto+"”"),
+		"",
+		m.help.ShortHelpView(keys),
 	)
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(c).Padding(0, 4).Render(content)
 }
 
 func (m Model) viewFinale() string {
@@ -434,18 +536,22 @@ func (m Model) viewFinale() string {
 		elapsed = hs.Elapsed(m.now)
 	}
 	color := rainbow[(m.frame/2)%len(rainbow)]
-	content := lipgloss.JoinVertical(lipgloss.Center,
-		sOwl.Render(strings.Join(art.Party(m.frame, art.HatCount-1), "\n")),
-		lipgloss.NewStyle().Bold(true).Foreground(color).Render("~ L A S T   D O S E ~"),
-		sDim.Render(habitTitle(m.finale)+"  ·  "+compact(elapsed)),
+	last := len(achievements.All) - 1
+	msg := sText.Width(min(64, m.w-14)).Align(lipgloss.Center).Render(m.finalText)
+	tail := []string{
+		lipgloss.NewStyle().Bold(true).Foreground(color).Render("✦  L A S T   D O S E  ✦"),
+		sMuted.Render(habitTitle(m.finale) + " · " + compact(elapsed)),
 		"",
-		sText.Width(60).Align(lipgloss.Center).Render(m.finalText),
+		msg,
 		"",
-		help(key("enter", "close")),
-	)
-	return lipgloss.NewStyle().
-		Border(finaleBorder).
-		BorderForeground(color).
-		Padding(1, 4).
-		Render(content)
+		m.help.ShortHelpView([]key.Binding{bind("enter", "close")}),
+	}
+	pictures := lipgloss.JoinHorizontal(lipgloss.Center,
+		sprite(art.Medal, medalPalette(last, m.frame)), "     ", sprite(art.Party(m.frame), art.OwlPalette))
+	content := lipgloss.JoinVertical(lipgloss.Center, append([]string{pictures, ""}, tail...)...)
+	if lipgloss.Height(content)+4 > m.h {
+		// The message matters more than the pictures on short terminals.
+		content = lipgloss.JoinVertical(lipgloss.Center, tail...)
+	}
+	return lipgloss.NewStyle().Border(lipgloss.DoubleBorder()).BorderForeground(color).Padding(1, 4).Render(content)
 }

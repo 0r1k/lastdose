@@ -8,6 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/charmbracelet/bubbles/help"
+	"github.com/charmbracelet/bubbles/list"
+	"github.com/charmbracelet/bubbles/progress"
+	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -71,11 +75,6 @@ type syncMsg struct {
 	zoneErr error
 }
 
-type tzOption struct {
-	zone string
-	tag  string // "detected online", "system", or empty
-}
-
 // manualTZ marks the "enter by hand" row of the zone picker.
 const manualTZ = "\x00manual"
 
@@ -101,10 +100,14 @@ type Model struct {
 	tzName    string
 	loc       *time.Location
 	netTZ     string
-	tzOptions []tzOption
-	tzCursor  int
+	tzList    list.Model
+	tzDefault string
 	tzInput   textinput.Model
 	tzErr     string
+
+	spin spinner.Model
+	bar  progress.Model
+	help help.Model
 
 	habitCursor int
 	pending     store.Habit
@@ -137,6 +140,9 @@ func New(opt Options) Model {
 		back:    scrTZ,
 		loc:     time.Local,
 		syncing: true,
+		spin:    newSpinner(),
+		bar:     newProgress(),
+		help:    newHelp(),
 	}
 	m.tzInput = textinput.New()
 	m.tzInput.CharLimit = 64
@@ -145,7 +151,7 @@ func New(opt Options) Model {
 }
 
 // Init starts the animation clock and the first network sync.
-func (m Model) Init() tea.Cmd { return tea.Batch(tick(), m.syncCmd()) }
+func (m Model) Init() tea.Cmd { return tea.Batch(tick(), m.syncCmd(), m.spin.Tick) }
 
 // syncCmd syncs the clock; before the first success it also looks up the
 // time zone online, in parallel.
@@ -188,7 +194,7 @@ func (m *Model) begin(msg syncMsg) {
 	if msg.zoneErr == nil {
 		m.netTZ = msg.zone
 	}
-	m.buildTZOptions()
+	m.buildTZList()
 
 	var lastSeen time.Time
 	m.st.View(func(s *store.State) {
@@ -229,14 +235,21 @@ func (m *Model) begin(msg syncMsg) {
 	}
 }
 
-func (m *Model) buildTZOptions() {
+// buildTZList fills the zone picker: the zone detected online first (the
+// default), then the system zone, then every known zone, then manual entry.
+func (m *Model) buildTZList() {
+	var items []list.Item
 	seen := map[string]bool{}
 	add := func(zone, tag string) {
 		if zone == "" || seen[zone] {
 			return
 		}
+		loc, err := tz.Load(zone)
+		if err != nil {
+			return
+		}
 		seen[zone] = true
-		m.tzOptions = append(m.tzOptions, tzOption{zone, tag})
+		items = append(items, tzItem{zone: zone, tag: tag, offset: utcOffset(loc, m.now)})
 	}
 	system := tz.Detect()
 	if m.netTZ != "" && m.netTZ == system {
@@ -244,11 +257,22 @@ func (m *Model) buildTZOptions() {
 	}
 	add(m.netTZ, "detected online")
 	add(system, "system")
-	for _, z := range tz.Common {
+	for _, z := range tz.All() {
 		add(z, "")
 	}
-	m.tzInput.Placeholder = m.tzOptions[0].zone
-	m.tzOptions = append(m.tzOptions, tzOption{zone: manualTZ})
+	m.tzDefault = items[0].(tzItem).zone
+	m.tzInput.Placeholder = m.tzDefault
+	items = append(items, tzItem{zone: manualTZ})
+	m.tzList = newTZList(items)
+	m.resize()
+}
+
+// resize fits the size-aware widgets to the window.
+func (m *Model) resize() {
+	if m.tzList.Items() != nil { // the list exists only after the first sync
+		m.tzList.SetSize(min(m.w-4, 100), max(m.h-7, 8))
+	}
+	m.help.Width = m.w - 4
 }
 
 func (m *Model) touch() {
@@ -366,7 +390,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		m.resize()
 		return m, nil
+
+	case spinner.TickMsg:
+		if m.synced {
+			return m, nil // the spinner is only shown while syncing
+		}
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
 
 	case syncMsg:
 		m.syncing = false
@@ -439,6 +472,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.keyGallery(msg)
 		}
 	}
+	// Widgets that run their own commands (list filtering, cursor blink).
+	switch m.screen {
+	case scrTZ:
+		return m, m.passList(msg)
+	case scrTZInput:
+		var cmd tea.Cmd
+		m.tzInput, cmd = m.tzInput.Update(msg)
+		return m, cmd
+	}
 	return m, nil
 }
 
@@ -500,30 +542,34 @@ func (m Model) keyPopup(msg tea.KeyMsg, h store.Habit, idx int) (tea.Model, tea.
 }
 
 func (m Model) keyTZ(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	n := len(m.tzOptions)
-	switch msg.String() {
-	case "up", "k":
-		m.tzCursor = (m.tzCursor - 1 + n) % n
-	case "down", "j":
-		m.tzCursor = (m.tzCursor + 1) % n
-	case "enter":
-		choice := m.tzOptions[m.tzCursor].zone
-		if choice != manualTZ {
-			m.setTZ(choice)
-			return m, nil
+	// While the user types a filter, every key belongs to the list.
+	if m.tzList.FilterState() != list.Filtering {
+		switch msg.String() {
+		case "enter":
+			it, ok := m.tzList.SelectedItem().(tzItem)
+			if !ok {
+				return m, nil
+			}
+			if it.zone != manualTZ {
+				m.setTZ(it.zone)
+				return m, nil
+			}
+			m.screen = scrTZInput
+			m.tzErr = ""
+			m.tzInput.SetValue("")
+			return m, m.tzInput.Focus()
+		case "esc":
+			if m.tzList.FilterState() == list.Unfiltered {
+				if m.back != scrTZ {
+					m.screen = m.back
+				}
+				return m, nil
+			}
+		case "q":
+			return m.quit()
 		}
-		m.screen = scrTZInput
-		m.tzErr = ""
-		m.tzInput.SetValue("")
-		return m, m.tzInput.Focus()
-	case "esc":
-		if m.back != scrTZ {
-			m.screen = m.back
-		}
-	case "q":
-		return m.quit()
 	}
-	return m, nil
+	return m, m.passList(msg)
 }
 
 func (m Model) keyTZInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -573,10 +619,11 @@ func (m *Model) setTZ(name string) {
 
 func (m *Model) openTZ() {
 	m.back = m.screen
-	m.tzCursor = 0
-	for i, o := range m.tzOptions {
-		if o.zone == m.tzName {
-			m.tzCursor = i
+	m.tzList.ResetFilter()
+	for i, it := range m.tzList.Items() {
+		if it.(tzItem).zone == m.tzName {
+			m.tzList.Select(i)
+			break
 		}
 	}
 	m.screen = scrTZ
@@ -585,9 +632,9 @@ func (m *Model) openTZ() {
 func (m Model) keyHabit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	n := len(store.Habits)
 	switch msg.String() {
-	case "up", "k":
+	case "up", "k", "left", "h", "shift+tab":
 		m.habitCursor = (m.habitCursor - 1 + n) % n
-	case "down", "j":
+	case "down", "j", "right", "l", "tab":
 		m.habitCursor = (m.habitCursor + 1) % n
 	case "enter":
 		h := store.Habits[m.habitCursor]
@@ -711,12 +758,20 @@ func (m Model) keyDash(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) keyGallery(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	n := len(achievements.All)
+	n, cols := len(achievements.All), m.galleryCols()
 	switch msg.String() {
-	case "up", "k":
+	case "left", "h", "shift+tab":
 		m.galleryCursor = (m.galleryCursor - 1 + n) % n
-	case "down", "j":
+	case "right", "l", "tab":
 		m.galleryCursor = (m.galleryCursor + 1) % n
+	case "up", "k":
+		if m.galleryCursor >= cols {
+			m.galleryCursor -= cols
+		}
+	case "down", "j":
+		if m.galleryCursor+cols < n {
+			m.galleryCursor += cols
+		}
 	case "home":
 		m.galleryCursor = 0
 	case "end":

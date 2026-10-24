@@ -1,8 +1,13 @@
 # LastDose
 
 A terminal (TUI) counter of time spent free from a bad habit: smoking or alcohol.
-Written in Go with Bubble Tea. Your companion is Ray, an ASCII owl: a bird, for
-the freedom you are winning back.
+Written in Go with [Bubble Tea](https://github.com/charmbracelet/bubbletea),
+[Bubbles](https://github.com/charmbracelet/bubbles) and
+[Lip Gloss](https://github.com/charmbracelet/lipgloss). Your companion is Ray, a
+pixel-art owl: a bird, for the freedom you are winning back.
+
+A truecolor terminal shows Ray and the medals best; the layout adapts down to
+80×24.
 
 ```sh
 make build      # or: go build -o lastdose .
@@ -49,8 +54,8 @@ start the counter again from scratch.
 
 There are 12 steps: 24 hours, then each step doubles. The last badge unlocks
 after 2048 days (~5.6 years), which covers 5 years with room to spare. Names and
-mottos are in `internal/achievements/achievements.go`. Ray the owl and the
-per-badge hats are in `internal/art/owl.go`.
+mottos are in `internal/achievements/achievements.go`. Ray, the medal and the
+timer digits are pixel art in `internal/art/`, drawn with half blocks (`▀▄`).
 
 ## Final congratulation
 
@@ -85,11 +90,12 @@ the message off GitHub and out of `strings`, but it is not a vault.
 
 ## Keys
 
-| Screen    | Keys                                                                   |
-|-----------|------------------------------------------------------------------------|
-| Dashboard | `tab` habit, `a` badges, `n` add habit, `t` time zone, `r` relapsed, `q` quit |
-| Badges    | `j/k` browse, `esc` back                                               |
-| Popup     | `enter` accept, `s` accept all                                         |
+| Screen     | Keys                                                                  |
+|------------|-----------------------------------------------------------------------|
+| Dashboard  | `tab` habit, `a` badges, `t` time zone, `r` relapsed, `q` quit         |
+| Badges     | arrows or `h/j/k/l` browse, `esc` back                                |
+| Time zones | `/` search, `enter` select, `esc` back                                |
+| Popup      | `enter` accept, `s` accept all                                        |
 
 ## Flags
 

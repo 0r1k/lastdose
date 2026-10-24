@@ -113,12 +113,3 @@ func habitFree(h store.Habit) string {
 	}
 	return "Clean for"
 }
-
-func zoneLabel(name string, loc *time.Location, now time.Time) string {
-	_, off := now.In(loc).Zone()
-	sign := '+'
-	if off < 0 {
-		sign, off = '-', -off
-	}
-	return fmt.Sprintf("%s (UTC%c%02d:%02d)", name, sign, off/3600, off%3600/60)
-}

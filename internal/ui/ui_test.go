@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"lastdose/internal/achievements"
 	"lastdose/internal/netclock"
@@ -92,6 +93,14 @@ func press(t *testing.T, m Model, keys ...string) Model {
 	return m
 }
 
+func TestResizeBeforeSync(t *testing.T) {
+	e := newEnv(t)
+	e.net.down = true
+	m := e.open()
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	_ = next.(Model).View()
+}
+
 func TestOfflineBlocksStart(t *testing.T) {
 	e := newEnv(t)
 	e.net.down = true
@@ -107,8 +116,12 @@ func TestOfflineBlocksStart(t *testing.T) {
 	if !m.synced || m.screen != scrTZ {
 		t.Fatalf("after network is back expected tz screen, got %v", m.screen)
 	}
-	if m.tzOptions[0].zone != "Europe/Berlin" || m.tzOptions[0].tag != "detected online" {
-		t.Fatalf("online zone must be the default: %+v", m.tzOptions[0])
+	first, _ := m.tzList.SelectedItem().(tzItem)
+	if first.zone != "Europe/Berlin" || !strings.HasPrefix(first.tag, "detected online") {
+		t.Fatalf("online zone must be the preselected default: %+v", first)
+	}
+	if len(m.tzList.Items()) < 100 {
+		t.Fatalf("picker should list every zone, has %d", len(m.tzList.Items()))
 	}
 }
 
@@ -248,4 +261,97 @@ func TestDemoNeverRevealsMessage(t *testing.T) {
 	if v := m.View(); strings.Contains(v, "SECRET") || !strings.Contains(v, "stays sealed") {
 		t.Fatal("demo must show the placeholder, not the real message")
 	}
+}
+
+// settle runs the commands a widget returned, feeding back the messages that
+// arrive quickly (filter results) and dropping slow ones (timers, blinks).
+func settle(m Model, cmd tea.Cmd) Model {
+	if cmd == nil {
+		return m
+	}
+	ch := make(chan tea.Msg, 1)
+	go func() { ch <- cmd() }()
+	select {
+	case msg := <-ch:
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				m = settle(m, c)
+			}
+			return m
+		}
+		if msg == nil {
+			return m
+		}
+		next, cmd := m.Update(msg)
+		return settle(next.(Model), cmd)
+	case <-time.After(50 * time.Millisecond):
+		return m
+	}
+}
+
+func TestTZSearch(t *testing.T) {
+	e := newEnv(t)
+	m := e.open()
+	for _, k := range []string{"/", "T", "o", "k", "y", "o"} {
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+		m = settle(next.(Model), cmd)
+	}
+	m = press(t, m, "enter") // accept the filter
+	m = press(t, m, "enter") // pick the top match
+	if m.tzName != "Asia/Tokyo" {
+		t.Fatalf("search picked %q", m.tzName)
+	}
+}
+
+func TestLayoutFitsSmallTerminal(t *testing.T) {
+	e := newEnv(t)
+	m := press(t, e.open(), "enter", "enter", "enter")
+	for _, size := range [][2]int{{80, 24}, {100, 30}, {140, 40}} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		mm := next.(Model)
+		for _, scr := range []screen{scrDash, scrGallery, scrHabit, scrConfirmRelapse} {
+			mm.screen = scr
+			v := mm.View()
+			if h := lipgloss.Height(v); h > size[1] {
+				t.Errorf("%dx%d screen %v: %d rows", size[0], size[1], scr, h)
+			}
+			if w := lipgloss.Width(v); w > size[0] {
+				t.Errorf("%dx%d screen %v: %d columns", size[0], size[1], scr, w)
+			}
+		}
+	}
+}
+
+func TestModalsFitSmallTerminal(t *testing.T) {
+	e := newEnv(t)
+	m := press(t, e.open(), "enter", "enter", "enter")
+	m.opt.FinalMessage = func() (string, error) {
+		return strings.Repeat("A long and heartfelt line of congratulations for you.\n", 12), nil
+	}
+	check := func(what string) {
+		t.Helper()
+		for _, size := range [][2]int{{80, 24}, {120, 40}} {
+			next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+			v := next.(Model).View()
+			if h, w := lipgloss.Height(v), lipgloss.Width(v); h > size[1] || w > size[0] {
+				t.Errorf("%s at %dx%d is %dx%d", what, size[0], size[1], w, h)
+			}
+		}
+	}
+
+	e.net.t = e.net.t.Add(30 * time.Hour)
+	m = e.sync(m)
+	if _, _, ok := m.popup(); !ok {
+		t.Fatal("expected a popup")
+	}
+	check("achievement popup")
+
+	e.net.t = e.net.t.Add(achievements.All[len(achievements.All)-1].Threshold)
+	m = press(t, e.sync(m), "s")
+	next, _ := m.Update(tickMsg{})
+	m = next.(Model)
+	if m.finale == "" {
+		t.Fatal("expected the final modal")
+	}
+	check("final modal")
 }
