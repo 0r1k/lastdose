@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -223,7 +224,10 @@ func TestTabReachesUntrackedHabit(t *testing.T) {
 	if _, ok := m.habit(store.Alcohol); !ok || m.screen != scrDash {
 		t.Fatal("enter on an untracked tab must start its counter")
 	}
-	m = press(t, m, "tab")
+	// From alcohol, tab through the remaining habits and back to the first.
+	for range len(store.Habits) - 1 {
+		m = press(t, m, "tab")
+	}
 	if m.active != store.Smoking {
 		t.Fatalf("tab must wrap around, active %q", m.active)
 	}
@@ -354,4 +358,133 @@ func TestModalsFitSmallTerminal(t *testing.T) {
 		t.Fatal("expected the final modal")
 	}
 	check("final modal")
+}
+
+// layoutHeights is dense where layouts switch and sparse above.
+var layoutHeights = func() []int {
+	var hs []int
+	for h := minH; h <= 32; h++ {
+		hs = append(hs, h)
+	}
+	return append(hs, 36, 40, 44, 45, 60)
+}()
+
+// Every screen must fit every window and keep its essential content.
+func TestLayoutAdapts(t *testing.T) {
+	for part := range 4 {
+		t.Run(fmt.Sprint("part ", part), func(t *testing.T) {
+			t.Parallel()
+			checkScreens(t, minW+7*part, 28)
+		})
+	}
+}
+
+func checkScreens(t *testing.T, fromW, stepW int) {
+	e := newEnv(t)
+	m := press(t, e.open(), "enter", "enter", "enter")
+	m.notice = "Last opened Oct 01, 2026 10:00, 3d 2h ago. Every second of it counts."
+	m.flash = "Smoking counter wiped: zero time, zero badges. Start again when you're ready."
+	m.pending = store.Smoking
+	last := len(store.Habits) - 1
+	m.habitCursor = last
+	m.galleryCursor = len(achievements.All) - 1
+
+	for w := fromW; w <= 220; w += stepW {
+		for _, h := range layoutHeights {
+			next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+			check := func(name string, mm Model, want ...string) {
+				t.Helper()
+				v := mm.View()
+				if gw, gh := lipgloss.Width(v), lipgloss.Height(v); gw > w || gh != h {
+					// Fewer rows than the window would leave stale ones after a resize.
+					t.Errorf("%s at %dx%d is %dx%d", name, w, h, gw, gh)
+				}
+				for _, s := range want {
+					if !strings.Contains(v, s) {
+						t.Errorf("%s at %dx%d lost %q:\n%s", name, w, h, s, v)
+					}
+				}
+			}
+			mm := next.(Model)
+			for _, s := range []struct {
+				scr  screen
+				want []string
+			}{
+				{scrDash, []string{"Smoking", "SMOKE-FREE FOR", "NEXT", "quit"}},
+				{scrGallery, []string{"Badges", "› ", "quit"}},
+				{scrHabit, []string{"› " + habitTitle(store.Habits[last]), "quit"}},
+				{scrConfirmStart, []string{"Start", "cancel"}},
+				{scrConfirmRelapse, []string{"Relapsed?", "Yes", "No", "cancel"}},
+				{scrTZ, []string{"Europe/Berlin", "quit"}},
+				{scrTZInput, []string{"IANA", "> ", "save"}},
+			} {
+				mm.screen = s.scr
+				if s.scr == scrGallery {
+					bw, bh := mm.bodySize(galleryKeys)
+					if !galleryCompact(bw, bh) {
+						s.want[1] = "Last Dose"
+					}
+				}
+				check(fmt.Sprint("screen ", s.scr), mm, s.want...)
+			}
+			mm.screen, mm.active = scrDash, store.Alcohol
+			check("idle tab", mm, "Not tracking", "Start counter", "quit")
+			mm.synced, mm.syncing, mm.screen = false, false, scrSync
+			check("sync", mm, "could not reach", "retry", "quit")
+			if t.Failed() {
+				return
+			}
+		}
+	}
+
+}
+
+// Tiny windows must not panic or overflow.
+func TestTinyWindow(t *testing.T) {
+	t.Parallel()
+	m := press(t, newEnv(t).open(), "enter", "enter", "enter")
+	for w := 1; w < minW; w++ {
+		for h := 1; h < minH; h++ {
+			next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+			if v := next.(Model).View(); !fits(v, w, h) {
+				t.Fatalf("overflow at %dx%d", w, h)
+			}
+		}
+	}
+
+}
+
+func TestPopupAdapts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	m := press(t, e.open(), "enter", "enter", "enter")
+	e.net.t = e.net.t.Add(100 * time.Hour)
+	m = e.sync(m)
+	for w := minW; w <= 160; w += 7 {
+		for _, h := range layoutHeights {
+			next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+			v := next.(Model).View()
+			if !fits(v, w, h) || !strings.Contains(v, "Day One") || !strings.Contains(v, "accept all") {
+				t.Fatalf("popup broken at %dx%d:\n%s", w, h, v)
+			}
+		}
+	}
+}
+
+// The message is shown once, so closing it unread must be impossible.
+func TestFinaleWaitsForReadableWindow(t *testing.T) {
+	e := newEnv(t)
+	m := press(t, e.open(), "enter", "enter", "enter")
+	m.finale = store.Smoking
+	m.finalText = strings.Repeat("A long line of congratulations for you.\n", 12)
+
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+	m = press(t, next.(Model), "enter")
+	if m.finale == "" || !strings.Contains(m.View(), "Enlarge") {
+		t.Fatal("an unreadable message must stay open")
+	}
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if m = press(t, next.(Model), "enter"); m.finale != "" {
+		t.Fatal("a readable message must close")
+	}
 }

@@ -99,6 +99,8 @@ func habitTitle(h store.Habit) string {
 		return "Smoking"
 	case store.Alcohol:
 		return "Alcohol"
+	case store.Bad_Food:
+		return "Bad Food"
 	}
 	return string(h)
 }
@@ -110,6 +112,8 @@ func habitFree(h store.Habit) string {
 		return "Smoke-free for"
 	case store.Alcohol:
 		return "Alcohol-free for"
+	case store.Bad_Food:
+		return "Bad food-free for"
 	}
 	return "Clean for"
 }

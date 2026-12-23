@@ -264,15 +264,22 @@ func (m *Model) buildTZList() {
 	m.tzInput.Placeholder = m.tzDefault
 	items = append(items, tzItem{zone: manualTZ})
 	m.tzList = newTZList(items)
-	m.resize()
+	m.fitTZ()
 }
 
-// resize fits the size-aware widgets to the window.
-func (m *Model) resize() {
-	if m.tzList.Items() != nil { // the list exists only after the first sync
-		m.tzList.SetSize(min(m.w-4, 100), max(m.h-7, 8))
+// fitTZ sizes the zone list to the room its page has. Small windows get
+// one-line items and no list chrome.
+func (m *Model) fitTZ() {
+	if m.tzList.Items() == nil { // the list exists only after the first sync
+		return
 	}
-	m.help.Width = m.w - 4
+	w, h := m.bodySize(m.tzKeys())
+	h -= strings.Count(m.tzIntro(w, h), "\n")
+	roomy := h >= 12
+	m.tzList.SetDelegate(tzDelegate(roomy))
+	m.tzList.SetShowStatusBar(roomy)
+	m.tzList.SetShowPagination(roomy)
+	m.tzList.SetSize(min(w, 100), h)
 }
 
 func (m *Model) touch() {
@@ -390,7 +397,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
-		m.resize()
+		m.fitTZ()
 		return m, nil
 
 	case spinner.TickMsg:
@@ -500,6 +507,9 @@ func (m Model) keySync(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) keyFinale(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "enter", "esc", " ":
+		if _, ok := m.viewFinale(); !ok {
+			return m, nil // not readable yet, so it must not count as seen
+		}
 		h := m.finale
 		m.update(func(s *store.State) {
 			if hs := s.Habits[h]; hs != nil {
@@ -542,6 +552,7 @@ func (m Model) keyPopup(msg tea.KeyMsg, h store.Habit, idx int) (tea.Model, tea.
 }
 
 func (m Model) keyTZ(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.fitTZ() // page the list exactly as it is shown
 	// While the user types a filter, every key belongs to the list.
 	if m.tzList.FilterState() != list.Filtering {
 		switch msg.String() {

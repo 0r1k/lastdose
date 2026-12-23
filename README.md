@@ -6,8 +6,8 @@ Written in Go with [Bubble Tea](https://github.com/charmbracelet/bubbletea),
 [Lip Gloss](https://github.com/charmbracelet/lipgloss). Your companion is Ray, a
 pixel-art owl: a bird, for the freedom you are winning back.
 
-A truecolor terminal shows Ray and the medals best; the layout adapts down to
-80×24.
+A truecolor terminal shows Ray and the medals best; the layout adapts to
+the window, from 34×10 up.
 
 ```sh
 make build      # or: go build -o lastdose .
