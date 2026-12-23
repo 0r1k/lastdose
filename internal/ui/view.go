@@ -352,6 +352,13 @@ func (m Model) timerBlocks(d time.Duration, scale int) string {
 		v     int64
 		label string
 	}{{days, dayLabel}, {h, "hours"}, {mi, "minutes"}, {s, "seconds"}}
+	// Digits are two and a half rows tall, so the divider ends with a half
+	// line. Four-digit days leave less room around it.
+	divider := " │ "
+	if scale == 1 && days >= 1000 {
+		divider = "│"
+	}
+	bar := sMuted.Render(strings.Join([]string{divider, divider, strings.Replace(divider, "│", "╵", 1)}, "\n"))
 	var blocks []string
 	for i, p := range parts {
 		num := fmt.Sprintf("%02d", p.v)
@@ -360,7 +367,7 @@ func (m Model) timerBlocks(d time.Duration, scale int) string {
 		}
 		digits := sDigits.Render(strings.Join(art.BigDigits(num, scale), "\n"))
 		if i > 0 {
-			blocks = append(blocks, strings.Repeat(" ", 1+scale))
+			blocks = append(blocks, bar)
 		}
 		blocks = append(blocks, lipgloss.JoinVertical(lipgloss.Center, digits, sMuted.Render(p.label)))
 	}
