@@ -125,6 +125,7 @@ type Model struct {
 	flash    string
 	warn     string
 	saveErr  string
+	logErr   string
 	lastSave time.Time
 }
 
@@ -425,6 +426,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.begin(msg)
 		}
 		m.now = m.trustedNow()
+		m.syncLog()
 		return m, nil
 
 	case tickMsg:
@@ -439,6 +441,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.now = m.trustedNow()
 		if m.now.Sub(m.lastSave) >= saveEvery {
 			m.touch()
+			m.syncLog()
 		}
 		if m.overlaysAllowed() {
 			m.checkFinale()
@@ -695,6 +698,7 @@ func (m Model) keyConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.update(func(s *store.State) {
 			s.Habits[h] = &store.HabitState{StartedAt: now.UTC()}
 		})
+		m.syncLog()
 		m.active = h
 		m.notice = ""
 	case scrConfirmRelapse:
@@ -708,10 +712,16 @@ func (m Model) keyConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // relapse wipes the habit completely: timer, badges, everything. Nothing is
-// carried over; the user has to start the counter again from scratch.
+// carried over except the event log; the user has to start the counter again
+// from scratch.
 func (m *Model) relapse() {
 	h := m.active
+	m.syncLog() // badges earned in the last seconds belong before the relapse
+	hs, _ := m.habit(h)
 	m.update(func(s *store.State) { delete(s.Habits, h) })
+	m.record(
+		store.Event{Time: m.now, Habit: h, Kind: store.EventRelapse},
+		store.Event{Time: m.now, Habit: h, Kind: store.EventReset, Lasted: hs.Elapsed(m.now)})
 	for i, x := range store.Habits {
 		if x == h {
 			m.habitCursor = i

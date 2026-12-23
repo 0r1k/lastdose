@@ -64,6 +64,7 @@ type Store struct {
 	// key signs habits; nil disables signing and verification.
 	key      []byte
 	tampered []Habit
+	log      *Log
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/lastdose/state.json (or the OS analogue).
@@ -78,7 +79,11 @@ func DefaultPath() (string, error) {
 // Open loads state from path; a missing file yields empty state. With a key,
 // habits whose signature does not match are discarded, see Tampered.
 func Open(path string, key []byte) (*Store, error) {
-	s := &Store{path: path, key: key}
+	log, err := OpenLog(LogPath(path))
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{path: path, key: key, log: log}
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -110,6 +115,9 @@ func sigData(h Habit, hs *HabitState) string {
 
 // Tampered lists habits dropped on Open because the file was edited by hand.
 func (s *Store) Tampered() []Habit { return s.tampered }
+
+// Log returns the event history kept next to the state file.
+func (s *Store) Log() *Log { return s.log }
 
 // Path returns the file backing the store.
 func (s *Store) Path() string { return s.path }

@@ -57,10 +57,21 @@ func (m Model) bodySize(keys []key.Binding) (w, h int) {
 // page frames a screen: header, status lines, body and the key help. The body
 // is told how much room it has.
 func (m Model) page(body func(w, h int) string, keys ...key.Binding) string {
+	return m.pageWithFooter(body, func(int, int) string { return "" }, keys...)
+}
+
+// pageWithFooter is a page that offers the rows left under the key help to
+// footer. The body never shrinks for it.
+func (m Model) pageWithFooter(body, footer func(w, h int) string, keys ...key.Binding) string {
 	top, bottom := m.pageParts(keys)
 	w, h := m.bodySize(keys)
-	out := lipgloss.NewStyle().Padding(0, m.sidePad()).Render(
-		lipgloss.JoinVertical(lipgloss.Left, top, clip(body(w, h), w, h), bottom))
+	content := lipgloss.JoinVertical(lipgloss.Left, top, clip(body(w, h), w, h), bottom)
+	if room := min(m.h, maxPageH) - lipgloss.Height(content) - 1; room > 0 {
+		if f := footer(w, room); f != "" {
+			content += "\n\n" + clip(f, w, room)
+		}
+	}
+	out := lipgloss.NewStyle().Padding(0, m.sidePad()).Render(content)
 	if m.w > maxPageW || m.h > maxPageH {
 		// A frame of constant size keeps content still when screens change.
 		out = lipgloss.Place(min(m.w, maxPageW), min(m.h, maxPageH), lipgloss.Left, lipgloss.Top, out)

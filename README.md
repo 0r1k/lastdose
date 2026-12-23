@@ -46,9 +46,16 @@ entry are also available. The zone only changes how dates are displayed.
 
 ## Relapse
 
-Pressing `r` and confirming wipes the habit completely. The counter and every
-badge are deleted, and no best streak or history is kept. To track it again,
-start the counter again from scratch.
+Pressing `r` and confirming wipes the counter and every badge of the habit. To
+track it again, start the counter again from scratch. Only the event log stays.
+
+## Event log
+
+Counter starts, earned badges, relapses and resets are written with timestamps
+to `state.events.jsonl` next to `state.json`, one JSON object per line. The
+habit's page lists them under the key help, newest first, when the window is
+tall enough. Badges earned while the app was closed get the moment they were
+actually reached. The log is not signed and does not affect the counters.
 
 ## Badges
 

@@ -488,3 +488,48 @@ func TestFinaleWaitsForReadableWindow(t *testing.T) {
 		t.Fatal("a readable message must close")
 	}
 }
+
+func TestEventLog(t *testing.T) {
+	e := newEnv(t)
+	start := e.net.t
+	m := press(t, e.open(), "enter", "enter", "enter")
+
+	// Two badges are reached while the app is closed.
+	e.net.t = start.Add(50 * time.Hour)
+	m = press(t, e.open(), "s")
+	m = press(t, m, "r", "y")
+	m = e.open() // the log survives a relapse and a restart
+
+	var got []string
+	for _, ev := range m.st.Log().Events(store.Smoking) {
+		got = append(got, fmt.Sprintf("%s %s %s", ev.Time.Sub(start).Round(time.Minute), ev.Kind, ev.Badge))
+	}
+	want := []string{"0s start ", "24h0m0s badge Day One", "48h0m0s badge Second Wind", "50h0m0s relapse ", "50h0m0s reset "}
+	if strings.Join(got, ";") != strings.Join(want, ";") {
+		t.Fatalf("got %q", got)
+	}
+
+	m = press(t, m, "enter", "enter") // start again
+	view := func(w, h int) string {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+		return next.(Model).View()
+	}
+	v := view(117, 50)
+	last := -1
+	for _, s := range []string{"quit", "LOG", "Counter started", "Counter reset", "Relapsed", "Second Wind", "Oct 05, 2026 14:00:0", "Day One · 24 hours", "Counter started"} {
+		i := strings.Index(v[last+1:], s)
+		if i < 0 {
+			t.Fatalf("%q missing or out of order:\n%s", s, v)
+		}
+		last += 1 + i
+	}
+	if v := view(117, 31); !strings.Contains(v, "earlier") || lipgloss.Height(v) != 31 {
+		t.Fatalf("a long log must be cut to the window:\n%s", v)
+	}
+	if v := view(80, 24); strings.Contains(v, "LOG") || !strings.Contains(v, "quit") {
+		t.Fatalf("no room for the log here:\n%s", v)
+	}
+	if v := press(t, m, "tab").View(); strings.Contains(v, "Relapsed") {
+		t.Fatal("events of another habit shown")
+	}
+}

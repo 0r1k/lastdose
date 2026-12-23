@@ -8,6 +8,7 @@ coverage.*
 
 # Local state
 state.json
+*.events.jsonl
 .state-*.json
 
 # Final message secrets: only assets/final_message.enc is committed

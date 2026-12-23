@@ -52,9 +52,9 @@ func (m Model) View() string {
 		return m.page(m.viewConfirm, bind("←/→", "choose"), bind("enter", "confirm"), bind("y/n", "yes/no"), bind("esc", "cancel"))
 	case scrDash:
 		if _, ok := m.habit(m.active); !ok {
-			return m.page(m.viewIdleTab, bind("tab", "habit"), bind("enter", "start"), bind("t", "time zone"), bind("q", "quit"))
+			return m.pageWithFooter(m.viewIdleTab, m.viewLog, bind("tab", "habit"), bind("enter", "start"), bind("t", "time zone"), bind("q", "quit"))
 		}
-		return m.page(m.viewDash, bind("tab", "habit"), bind("a", "badges"), bind("t", "time zone"), bind("r", "relapsed"), bind("q", "quit"))
+		return m.pageWithFooter(m.viewDash, m.viewLog, bind("tab", "habit"), bind("a", "badges"), bind("t", "time zone"), bind("r", "relapsed"), bind("q", "quit"))
 	case scrGallery:
 		return m.page(m.viewGallery, galleryKeys...)
 	}
@@ -116,6 +116,9 @@ func (m Model) statusLines() []string {
 	}
 	if m.saveErr != "" {
 		out = append(out, sBad.Render("! Could not save: "+m.saveErr))
+	}
+	if m.logErr != "" {
+		out = append(out, sBad.Render("! Could not write the event log: "+m.logErr))
 	}
 	return out
 }
