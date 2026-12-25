@@ -53,6 +53,39 @@ func TestMedianAndPrecisePreferred(t *testing.T) {
 	}
 }
 
+// Sleep stops the monotonic clock but not elapsed, so the time asleep counts
+// right after waking up, before any network is available.
+func TestSleepCountsWithoutNetwork(t *testing.T) {
+	net := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	src, slept := fixed(net, true), time.Duration(0)
+	c := New(func(ctx context.Context) (Sample, error) { return src(ctx) })
+	c.elapsed = func() time.Duration { return time.Since(processStart) + slept }
+	if err := c.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	slept, src = 8*time.Hour, failing
+	if err := c.Sync(context.Background()); err == nil {
+		t.Fatal("expected an error without network")
+	}
+	now, _ := c.Now()
+	if d := now.Sub(net) - slept; d < 0 || d > time.Second {
+		t.Fatalf("off by %v after sleep", d)
+	}
+
+	// An answer fetched before falling asleep is stale and must be rejected.
+	src = func(ctx context.Context) (Sample, error) {
+		slept += time.Hour
+		return fixed(net, true)(ctx)
+	}
+	if err := c.Sync(context.Background()); err == nil {
+		t.Fatal("a sync interrupted by sleep must fail")
+	}
+	if now, _ := c.Now(); now.Sub(net) < slept {
+		t.Fatal("a stale answer moved the clock back")
+	}
+}
+
 func TestAllSourcesFail(t *testing.T) {
 	c := New(failing, failing)
 	if err := c.Sync(context.Background()); err == nil {

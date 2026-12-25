@@ -57,9 +57,10 @@ const (
 	// retryEvery is the pause between failed attempts to reach time servers.
 	retryEvery = 10 * time.Second
 	// resyncEvery corrects drift; resyncMin throttles resyncs triggered by
-	// clock jumps or suspend.
+	// clock jumps, suspend or a failed attempt. It is short because the network
+	// usually comes back a few seconds after waking up.
 	resyncEvery = 10 * time.Minute
-	resyncMin   = 30 * time.Second
+	resyncMin   = 10 * time.Second
 	syncTimeout = 10 * time.Second
 )
 
@@ -414,7 +415,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastSyncTry = time.Now()
 		if msg.err != nil {
 			if m.synced {
-				// Keep counting on the monotonic clock until the network is back.
+				// Keep counting on the internal clock until the network is back.
 				m.offline = true
 			} else {
 				m.retryAt = time.Now().Add(retryEvery)
@@ -447,7 +448,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.checkFinale()
 		}
 		since := time.Since(m.lastSyncTry)
-		if !m.syncing && since >= resyncMin && (since >= resyncEvery || m.opt.Clock.NeedsResync()) {
+		if !m.syncing && since >= resyncMin && (since >= resyncEvery || m.offline || m.opt.Clock.NeedsResync()) {
 			m.syncing = true
 			return m, tea.Batch(tick(), m.syncCmd())
 		}

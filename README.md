@@ -24,12 +24,14 @@ LastDose never reads the computer clock to count progress.
 - On launch it syncs with NTP servers (`time.cloudflare.com`, `time.google.com`,
   `pool.ntp.org`) and takes the median answer. HTTPS `Date` headers are the
   fallback for networks that block UDP 123.
-- After the sync, time advances on Go's monotonic clock, which ignores changes
-  to the system date. A detected jump (manual change, suspend) triggers a resync,
-  and the app also resyncs every 10 minutes.
+- After the sync, time advances on an internal clock that ignores changes to the
+  system date. On Linux it also counts the time the computer sleeps; on other
+  systems that time may appear only after the resync that follows waking up.
+- A detected jump (manual change, suspend) triggers a resync, and the app also
+  resyncs every 10 minutes. Failed attempts repeat every 10 seconds.
 - An internet connection is required to start. Without one, the app waits on
   the sync screen and retries every 10 seconds. If the network drops later, it
-  keeps counting on the monotonic clock.
+  keeps counting on the internal clock.
 - If the system clock is off by more than a minute, the app shows that the
   offset is ignored.
 

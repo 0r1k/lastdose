@@ -1,9 +1,9 @@
 // Package netclock provides trusted time taken from the network instead of
 // the system clock, so changing the computer's date cannot fake progress.
 //
-// After a sync the clock advances using Go's monotonic clock, which is not
-// affected by wall-clock changes. Resyncs fix drift and time lost while the
-// machine was suspended (the monotonic clock stops during suspend on Linux).
+// After a sync the clock advances on a clock that wall-clock changes do not
+// affect. On Linux it also counts the time the machine was suspended, unlike
+// Go's monotonic clock. Resyncs fix drift, and lost sleep on other systems.
 package netclock
 
 import (
@@ -46,12 +46,17 @@ type Status struct {
 // Clock is safe for concurrent use.
 type Clock struct {
 	sources []Source
+	elapsed func() time.Duration
 
 	mu     sync.Mutex
-	base   time.Time // network time at mono
-	mono   time.Time // local time.Now() matching base
+	base   time.Time     // network time at the sync
+	ticks  time.Duration // elapsed() at the sync
+	local  time.Time     // time.Now() at the sync
 	status Status
 }
+
+// processStart anchors elapsed where only the monotonic clock is available.
+var processStart = time.Now()
 
 // DefaultSources queries public NTP servers, with HTTPS Date headers as a
 // fallback for networks that block UDP port 123.
@@ -66,7 +71,7 @@ func DefaultSources() []Source {
 }
 
 // New returns an unsynced clock using the given sources.
-func New(sources ...Source) *Clock { return &Clock{sources: sources} }
+func New(sources ...Source) *Clock { return &Clock{sources: sources, elapsed: elapsed} }
 
 // Now returns trusted time, or false if the clock has never synced.
 func (c *Clock) Now() (time.Time, bool) {
@@ -75,7 +80,7 @@ func (c *Clock) Now() (time.Time, bool) {
 	if !c.status.Synced {
 		return time.Time{}, false
 	}
-	return c.base.Add(time.Since(c.mono)), true
+	return c.base.Add(c.elapsed() - c.ticks), true
 }
 
 // Status reports the last successful sync.
@@ -93,10 +98,13 @@ func (c *Clock) NeedsResync() bool {
 	if !c.status.Synced {
 		return true
 	}
-	now := time.Now()
-	wall := now.Round(0).Sub(c.mono.Round(0))
-	mono := now.Sub(c.mono)
-	return (wall - mono).Abs() > 2*time.Second
+	return wallJump(c.local, time.Now()) > 2*time.Second
+}
+
+// wallJump is how far the wall clock moved from the monotonic one between two
+// time.Now() readings.
+func wallJump(from, to time.Time) time.Duration {
+	return (to.Round(0).Sub(from.Round(0)) - to.Sub(from)).Abs()
 }
 
 // Sync queries all sources concurrently and adopts the median of the precise
@@ -105,6 +113,7 @@ func (c *Clock) Sync(ctx context.Context) error {
 	if len(c.sources) == 0 {
 		return errors.New("no time sources configured")
 	}
+	startLocal, startTicks := time.Now(), c.elapsed()
 	type result struct {
 		s   Sample
 		err error
@@ -138,7 +147,12 @@ func (c *Clock) Sync(ctx context.Context) error {
 	}
 
 	// Project every sample onto one local instant before comparing them.
-	ref := time.Now()
+	ref, ticks := time.Now(), c.elapsed()
+	slept := (ticks - startTicks - ref.Sub(startLocal)).Abs()
+	if slept > time.Second || wallJump(startLocal, ref) > 2*time.Second {
+		// An answer from before the sleep would put the clock behind.
+		return errors.New("the machine slept or its clock was changed during the sync")
+	}
 	sort.Slice(samples, func(i, j int) bool {
 		return project(samples[i], ref).Before(project(samples[j], ref))
 	})
@@ -146,7 +160,7 @@ func (c *Clock) Sync(ctx context.Context) error {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.base, c.mono = best.Net, best.Local
+	c.base, c.ticks, c.local = project(best, ref), ticks, ref
 	c.status = Status{
 		Synced: true,
 		Source: best.Source,
