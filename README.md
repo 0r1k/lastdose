@@ -2,21 +2,21 @@
 
 A terminal (TUI) counter of time spent free from a bad habit: smoking,
 alcohol, bad food, drugs, short videos, or a detox.
-Written in Go with [Bubble Tea](https://github.com/charmbracelet/bubbletea),
-[Bubbles](https://github.com/charmbracelet/bubbles) and
-[Lip Gloss](https://github.com/charmbracelet/lipgloss). Your companion is Ray, a
-pixel-art owl: a bird, for the freedom you are winning back.
+Written in Rust with [Ratatui](https://ratatui.rs). An Android app shares the
+counters through your own server. Your companion is Ray, a pixel-art owl: a bird,
+for the freedom you are winning back.
 
 A truecolor terminal shows Ray and the medals best; the layout adapts to
 the window, from 34×10 up.
 
 ```sh
-make build      # or: go build -o lastdose .
-./lastdose
+make -C rust install     # ~/.local/bin/lastdose
+lastdose
 ```
 
 A build from public sources works fully, except for the final message: it stays
-sealed, see below. Official binaries are built with `make release`.
+sealed, see below. Official binaries are built with
+`make -C rust release`.
 
 ## Time you can't cheat
 
@@ -58,14 +58,15 @@ Counter starts, earned badges, relapses and resets are written with timestamps
 to `state.events.jsonl` next to `state.json`, one JSON object per line. The
 habit's page lists them under the key help, newest first, when the window is
 tall enough. Badges earned while the app was closed get the moment they were
-actually reached. The log is not signed and does not affect the counters.
+actually reached. The log is not signed, so the start of a
+running counter is never taken from it.
 
 ## Badges
 
 There are 12 steps: 24 hours, then each step doubles. The last badge unlocks
 after 2048 days (~5.6 years), which covers 5 years with room to spare. Names and
-mottos are in `internal/achievements/achievements.go`. Ray, the medal and the
-timer digits are pixel art in `internal/art/`, drawn with half blocks (`▀▄`).
+mottos are in `rust/tui/src/achievements.rs`. Ray, the medal and the
+timer digits are pixel art in `rust/tui/src/art.rs`, drawn with half blocks (`▀▄`).
 
 ## Final congratulation
 
@@ -83,16 +84,15 @@ For the maintainer:
 
 ```sh
 $EDITOR assets/final_message.txt   # plaintext, gitignored
-make seal                          # writes final_message.enc, creates .final_message.key
-make release                       # binary with the key compiled in
+make -C rust seal                  # writes final_message.enc, creates .final_message.key
+make -C rust release               # binary with the key compiled in
 ```
 
 `.final_message.key` is created once. Back it up (in a password manager, for
 example) and use the same key for every release: with another key, old
 releases' messages do not open and users' signed counters are rejected. The
-key goes into the binary through the generated, gitignored
-`assets/key_release.go`, not through `-ldflags`, because Go records ldflags in
-the binary's build info.
+key gets into the binary only with the `release-key` feature: `build.rs` masks it
+and writes it to the gitignored `target/` directory.
 
 Limits: the key has to be inside the binary for the app to work offline, so a
 determined person can still pull it out with a disassembler. Encryption keeps
@@ -110,12 +110,43 @@ the message off GitHub and out of `strings`, but it is not a vault.
 ## Flags
 
 ```sh
-./lastdose -data path/to/state.json   # another state file
-./lastdose -demo 100h                 # throwaway state, smoking quit 100h ago
+lastdose -data path/to/state.json   # another state file
+lastdose -demo 100h                 # throwaway state, smoking quit 100h ago
 ```
 
 `-demo` works on a temporary file that is deleted on exit, so your real progress
 is never touched.
+
+## Sync and Android
+
+```sh
+lastdose -connect        # asks for a sync code: https://host/path#token
+lastdose                 # -disconnect stops syncing
+
+cd android && ./gradlew :app:assembleRelease
+```
+
+In the Android app, tap the cloud and paste the same code.
+
+Devices exchange events (starts, relapses, resets) and accepted badges, never
+the counters themselves. A merge is the union of both sets, so nothing done
+offline is lost. If two devices started one counter apart, the earlier start
+wins. The code gives full access to the history: keep it secret.
+
+The sync code is in `state.sync` next to `state.json`. A build with the release
+key drops unsigned counters and takes them back from the server.
+
+To run the server, put the `rust/` directory on a machine with Docker:
+
+```sh
+cd server
+echo "LASTDOSE_TOKEN=$(openssl rand -hex 16)" > .env
+mkdir data && sudo chown 10001 data
+docker compose up -d --build
+```
+
+It listens on `127.0.0.1:24961`, so it needs a proxy with HTTPS for
+`/api/lastdose/`. The history is one file, `data/history.json`.
 
 ## License
 

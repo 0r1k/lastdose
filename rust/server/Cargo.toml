@@ -1,0 +1,20 @@
+[package]
+name = "lastdose-server"
+description = "Keeps LastDose counters in sync between devices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+jiff.workspace = true
+lastdose-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt", "signal"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tower = { version = "0.5", features = ["util"] }

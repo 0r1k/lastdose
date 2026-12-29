@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LastDose</string>
+    <string name="logo">LAST DOSE</string>
+
+    <string name="habit_smoking">Smoking</string>
+    <string name="habit_alcohol">Alcohol</string>
+    <string name="habit_bad_food">Bad Food</string>
+    <string name="habit_detox">Detox</string>
+    <string name="habit_drugs">Drugs</string>
+    <string name="habit_short_videos">Short Videos</string>
+    <string name="free_smoking">Smoke-free for</string>
+    <string name="free_alcohol">Alcohol-free for</string>
+    <string name="free_bad_food">Bad food-free for</string>
+    <string name="free_detox">Detox for</string>
+    <string name="free_drugs">Drug-free for</string>
+    <string name="free_short_videos">Free from short videos for</string>
+
+    <string name="badge_1">Day One</string>
+    <string name="badge_2">Second Wind</string>
+    <string name="badge_3">Through the Fog</string>
+    <string name="badge_4">Forged in Silence</string>
+    <string name="badge_5">Master of Mornings</string>
+    <string name="badge_6">One Moon Clean</string>
+    <string name="badge_7">Roots Run Deep</string>
+    <string name="badge_8">The Quiet Strength</string>
+    <string name="badge_9">New Default</string>
+    <string name="badge_10">The Stranger I Was</string>
+    <string name="badge_11">The Long Road Home</string>
+    <string name="badge_12">Last Dose</string>
+    <string name="motto_1">Not one day. Day one.</string>
+    <string name="motto_2">The hardest step is the one you take again.</string>
+    <string name="motto_3">Clarity is not given. It is earned, hour by hour.</string>
+    <string name="motto_4">Discipline is quiet. Its results are loud.</string>
+    <string name="motto_5">Every morning is a vote for who you are becoming.</string>
+    <string name="motto_6">A full cycle of the moon. A full cycle of you.</string>
+    <string name="motto_7">What grows slowly stands strong.</string>
+    <string name="motto_8">Strength is not loud. It is steady.</string>
+    <string name="motto_9">It is no longer a fight. It is simply who you are.</string>
+    <string name="motto_10">You barely remember the one who needed it.</string>
+    <string name="motto_11">Miles behind you. Home ahead.</string>
+    <string name="motto_12">The last one was the last one. Forever.</string>
+
+    <string name="days">days</string>
+    <string name="hours">hours</string>
+    <string name="minutes">minutes</string>
+    <string name="seconds">seconds</string>
+    <string name="n_hours">%1$d hours</string>
+    <string name="n_days">%1$d days</string>
+    <string name="n_days_years">%1$d days (~%2$s yrs)</string>
+    <string name="time_spoken">%1$d days, %2$d hours, %3$d minutes</string>
+    <string name="since">since %1$s</string>
+
+    <string name="owl_awake">Ray the owl sits on a branch</string>
+    <string name="owl_asleep">Ray the owl sleeps on a branch</string>
+    <string name="owl_party">Ray the owl celebrates</string>
+
+    <string name="next_badge">Next badge</string>
+    <string name="all_badges_earned">Every badge is yours.</string>
+    <string name="to_go">%1$s to go</string>
+    <string name="unlocks">unlocks %1$s</string>
+    <string name="badges">Badges</string>
+    <string name="badges_count">%1$d of %2$d</string>
+    <string name="open_badges">Show all badges</string>
+    <string name="badge_earned_at">Earned %1$s</string>
+    <string name="badge_locked">Not earned yet</string>
+
+    <string name="log">Log</string>
+    <string name="log_started">Counter started</string>
+    <string name="log_badge">Badge earned: %1$s</string>
+    <string name="log_relapse">Relapsed</string>
+    <string name="log_reset">Reset to zero · it ran for %1$s</string>
+    <string name="log_more">Show %1$d earlier</string>
+    <string name="log_less">Show less</string>
+
+    <string name="i_relapsed">I relapsed</string>
+    <string name="not_tracking">Not tracking yet</string>
+    <string name="not_tracking_text">Start the counter when you take your last dose. Ray will keep watch.</string>
+    <string name="start_counter">Start counter</string>
+    <string name="tracked">tracked</string>
+    <string name="not_tracked">not tracked</string>
+
+    <string name="start_title">Start now?</string>
+    <string name="start_text">%1$s: the counter starts from this second.</string>
+    <string name="start_yes">Start</string>
+    <string name="relapse_title">Did you relapse?</string>
+    <string name="relapse_text">The %1$s counter and all its badges will be wiped on every device. Only the log stays.</string>
+    <string name="relapse_yes">Yes, reset</string>
+    <string name="relapse_no">No, keep going</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="popup_title">New badge!</string>
+    <string name="popup_for">%1$s · %2$s</string>
+    <string name="popup_ok">Continue</string>
+    <string name="popup_all">Accept all %1$d</string>
+    <string name="popup_final">Ray keeps a sealed letter for you in the terminal app.</string>
+
+    <string name="time_syncing">Asking the network for the time…</string>
+    <string name="time_failed">No time server answers. Check the connection.</string>
+    <string name="time_why">The phone clock can be changed by hand, so LastDose does not trust it.</string>
+    <string name="retry">Retry now</string>
+
+    <string name="back">Back</string>
+    <string name="settings">Sync settings</string>
+    <string name="sync">Sync</string>
+    <string name="sync_off">Not synced</string>
+    <string name="sync_wait">Connecting</string>
+    <string name="sync_ok">Synced</string>
+    <string name="sync_off_text">Counters live only on this phone. Paste a sync code to share them with your other devices.</string>
+    <string name="sync_on_text">Counters are shared through %1$s</string>
+    <string name="sync_pending">Changes stay here and will be sent later.</string>
+    <string name="sync_code">Sync code</string>
+    <string name="sync_code_hint">https://host/path#token</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="error_code">This is not a sync code. It looks like https://host/path#token</string>
+    <string name="error_unreachable">The server is unreachable</string>
+    <string name="error_rejected">The server rejected the sync code</string>
+    <string name="error_unexpected">The server gave an unexpected answer</string>
+    <string name="offline_time">Time servers are unreachable. Counting on the internal clock.</string>
+</resources>

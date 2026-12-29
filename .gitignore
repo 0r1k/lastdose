@@ -1,20 +1,15 @@
 # Build output
-/lastdose
-/lastdose.exe
 /dist/
-*.test
-*.out
-coverage.*
 
 # Local state
 state.json
 *.events.jsonl
+state.sync
 .state-*.json
 
 # Final message secrets: only assets/final_message.enc is committed
 /.final_message.key
 /assets/final_message.txt
-/assets/key_release.go
 
 # Scratch
 /.preview/

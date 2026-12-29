@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The settings hold the sync token, which must not leave the device. -->
+<full-backup-content>
+    <exclude domain="file" path="datastore/" />
+</full-backup-content>

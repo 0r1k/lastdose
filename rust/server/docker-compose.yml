@@ -1,0 +1,20 @@
+# Put LASTDOSE_TOKEN=<openssl rand -hex 16> into .env next to this file.
+name: lastdose
+services:
+  lastdose-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: lastdose-server:latest
+    container_name: lastdose-server
+    restart: unless-stopped
+    environment:
+      LASTDOSE_TOKEN: ${LASTDOSE_TOKEN:?set it in .env}
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:24961:24961"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
