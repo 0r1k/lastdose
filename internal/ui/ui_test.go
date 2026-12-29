@@ -533,3 +533,25 @@ func TestEventLog(t *testing.T) {
 		t.Fatal("events of another habit shown")
 	}
 }
+
+func TestHabitGridKeys(t *testing.T) {
+	m := press(t, newEnv(t).open(), "enter")
+	for _, c := range []struct{ w, h, cols int }{{140, 40, 3}, {80, 24, 2}, {40, 20, 1}} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: c.w, Height: c.h})
+		mm := next.(Model)
+		if got := mm.habitCols(); got != c.cols {
+			t.Fatalf("%dx%d has %d columns, want %d", c.w, c.h, got, c.cols)
+		}
+		if mm = press(t, mm, "j"); mm.habitCursor != c.cols {
+			t.Fatalf("down moved to %d, want %d", mm.habitCursor, c.cols)
+		}
+		if mm = press(t, mm, "k"); mm.habitCursor != 0 {
+			t.Fatalf("up moved to %d", mm.habitCursor)
+		}
+	}
+	for _, h := range store.Habits {
+		if habitTitle(h) == string(h) || habitFree(h) == "Clean for" {
+			t.Errorf("%s has no title or phrase", h)
+		}
+	}
+}

@@ -645,12 +645,24 @@ func (m *Model) openTZ() {
 }
 
 func (m Model) keyHabit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	n := len(store.Habits)
+	n, cols := len(store.Habits), m.habitCols()
 	switch msg.String() {
-	case "up", "k", "left", "h", "shift+tab":
+	case "left", "h", "shift+tab":
 		m.habitCursor = (m.habitCursor - 1 + n) % n
-	case "down", "j", "right", "l", "tab":
+	case "right", "l", "tab":
 		m.habitCursor = (m.habitCursor + 1) % n
+	case "up", "k":
+		if cols == 1 {
+			m.habitCursor = (m.habitCursor - 1 + n) % n
+		} else if m.habitCursor >= cols {
+			m.habitCursor -= cols
+		}
+	case "down", "j":
+		if cols == 1 {
+			m.habitCursor = (m.habitCursor + 1) % n
+		} else if m.habitCursor+cols < n {
+			m.habitCursor += cols
+		}
 	case "enter":
 		h := store.Habits[m.habitCursor]
 		if _, ok := m.habit(h); ok {

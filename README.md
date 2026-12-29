@@ -1,6 +1,7 @@
 # LastDose
 
-A terminal (TUI) counter of time spent free from a bad habit: smoking or alcohol.
+A terminal (TUI) counter of time spent free from a bad habit: smoking,
+alcohol, bad food, drugs, short videos, or a detox.
 Written in Go with [Bubble Tea](https://github.com/charmbracelet/bubbletea),
 [Bubbles](https://github.com/charmbracelet/bubbles) and
 [Lip Gloss](https://github.com/charmbracelet/lipgloss). Your companion is Ray, a

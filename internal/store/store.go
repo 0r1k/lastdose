@@ -20,13 +20,16 @@ import (
 type Habit string
 
 const (
-	Smoking  Habit = "smoking"
-	Alcohol  Habit = "alcohol"
-	Bad_Food Habit = "bad_food"
+	Smoking     Habit = "smoking"
+	Alcohol     Habit = "alcohol"
+	Bad_Food    Habit = "bad_food"
+	Detox       Habit = "detox"
+	Drugs       Habit = "drugs"
+	ShortVideos Habit = "short_videos"
 )
 
 // Habits is the display order of supported habits.
-var Habits = []Habit{Smoking, Alcohol, Bad_Food}
+var Habits = []Habit{Smoking, Alcohol, Bad_Food, Detox, Drugs, ShortVideos}
 
 // HabitState is the tracking state of one habit.
 type HabitState struct {

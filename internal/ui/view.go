@@ -43,11 +43,7 @@ func (m Model) View() string {
 	case scrTZInput:
 		return m.page(m.viewTZInput, bind("enter", "save"), bind("esc", "back"))
 	case scrHabit:
-		keys := []key.Binding{bind("←↑↓→", "choose"), bind("enter", "select")}
-		if len(m.tracked()) > 0 {
-			keys = append(keys, bind("esc", "back"))
-		}
-		return m.page(m.viewHabit, append(keys, bind("t", "time zone"), bind("q", "quit"))...)
+		return m.page(m.viewHabit, m.habitKeys()...)
 	case scrConfirmStart, scrConfirmRelapse:
 		return m.page(m.viewConfirm, bind("←/→", "choose"), bind("enter", "confirm"), bind("y/n", "yes/no"), bind("esc", "cancel"))
 	case scrDash:
@@ -219,7 +215,27 @@ func (m Model) viewTZInput(w, h int) string {
 
 // ---------- habit choice & confirmations ----------
 
+func (m Model) habitKeys() []key.Binding {
+	keys := []key.Binding{bind("←↑↓→", "choose"), bind("enter", "select")}
+	if len(m.tracked()) > 0 {
+		keys = append(keys, bind("esc", "back"))
+	}
+	return append(keys, bind("t", "time zone"), bind("q", "quit"))
+}
+
+// habitCols is the number of card columns on the habit screen as shown now.
+func (m Model) habitCols() int {
+	_, cols := m.habitGrid(m.bodySize(m.habitKeys()))
+	return cols
+}
+
 func (m Model) viewHabit(w, h int) string {
+	v, _ := m.habitGrid(w, h)
+	return v
+}
+
+// habitGrid renders the habit choice and reports how many columns it has.
+func (m Model) habitGrid(w, h int) (string, int) {
 	status := func(hab store.Habit) string {
 		if hs, ok := m.habit(hab); ok {
 			return sGood.Render("clean for " + compact(hs.Elapsed(m.now)))
@@ -249,9 +265,26 @@ func (m Model) viewHabit(w, h int) string {
 	}
 	title := sTitle.Render("Which habit are you quitting?")
 	with := func(choices string) string { return title + "\n\n" + choices }
-	row := with(lipgloss.JoinHorizontal(lipgloss.Top, cards(1)...))
-	column := with(lipgloss.JoinVertical(lipgloss.Left, cards(1)...))
-	dense := with(lipgloss.JoinVertical(lipgloss.Left, cards(0)...))
+	owl := art.Owl(m.frame)
+	h -= strings.Count(head, "\n")
+	for _, withOwl := range []bool{true, false} {
+		for cols := 3; cols >= 1; cols-- {
+			for padY := 1; padY >= 0; padY-- {
+				all := cards(padY)
+				var rows []string
+				for i := 0; i < len(all); i += cols {
+					rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, all[i:min(i+cols, len(all))]...))
+				}
+				v := with(lipgloss.JoinVertical(lipgloss.Left, rows...))
+				if withOwl {
+					v = m.besideOwl(v, owl)
+				}
+				if fits(v, w, h) {
+					return head + v, cols
+				}
+			}
+		}
+	}
 
 	// The plain list scrolls, so it works for any number of habits.
 	var lines []string
@@ -262,13 +295,8 @@ func (m Model) viewHabit(w, h int) string {
 		}
 		lines = append(lines, clip(line+sMuted.Render(" · ")+status(hab), w, 1))
 	}
-	room := h - strings.Count(head, "\n") - 1
-	plain := title + "\n" + strings.Join(window(lines, m.habitCursor, room), "\n")
-
-	owl := art.Owl(m.frame)
-	return head + firstFit(w, h-strings.Count(head, "\n"),
-		m.besideOwl(row, owl), m.besideOwl(column, owl), m.besideOwl(dense, owl),
-		row, column, dense, m.besideOwl(plain, owl), plain)
+	plain := title + "\n" + strings.Join(window(lines, m.habitCursor, h-1), "\n")
+	return head + firstFit(w, h, m.besideOwl(plain, owl), plain), 1
 }
 
 func (m Model) buttons(yes, no string, danger bool) string {
@@ -327,7 +355,7 @@ func (m Model) viewConfirm(w, h int) string {
 
 // viewTabs shows every habit, or only the active one when they do not fit.
 func (m Model) viewTabs(w int) string {
-	var tabs []string
+	var tabs, narrow []string
 	active := ""
 	for i, h := range store.Habits {
 		dot := " ○"
@@ -340,8 +368,9 @@ func (m Model) viewTabs(w int) string {
 			active = "‹ " + st.Render(habitTitle(h)+dot) + sMuted.Render(fmt.Sprintf(" › %d/%d", i+1, len(store.Habits)))
 		}
 		tabs = append(tabs, st.Render(habitTitle(h)+dot))
+		narrow = append(narrow, st.Padding(0, 1).Render(habitTitle(h)+dot))
 	}
-	return firstFit(w, 1, strings.Join(tabs, " "), active)
+	return firstFit(w, 1, strings.Join(tabs, " "), strings.Join(narrow, " "), active)
 }
 
 // timerBlocks draws days, hours, minutes and seconds as big digits.

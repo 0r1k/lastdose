@@ -101,6 +101,12 @@ func habitTitle(h store.Habit) string {
 		return "Alcohol"
 	case store.Bad_Food:
 		return "Bad Food"
+	case store.Detox:
+		return "Detox"
+	case store.Drugs:
+		return "Drugs"
+	case store.ShortVideos:
+		return "Short Videos"
 	}
 	return string(h)
 }
@@ -114,6 +120,12 @@ func habitFree(h store.Habit) string {
 		return "Alcohol-free for"
 	case store.Bad_Food:
 		return "Bad food-free for"
+	case store.Detox:
+		return "Detox for"
+	case store.Drugs:
+		return "Drug-free for"
+	case store.ShortVideos:
+		return "Free from short videos for"
 	}
 	return "Clean for"
 }
